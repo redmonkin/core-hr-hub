@@ -1,11 +1,15 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { statusBadgeClass, formatStatus, pluralizeDays } from "@/lib/statusStyles";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ClipboardList, Loader2 } from "lucide-react";
+import { ClipboardList, Loader2, Undo2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { LeaveChangeDialog } from "@/components/leaves/LeaveChangeDialog";
+import type { LeaveRequest as CardLeaveRequest } from "@/components/leaves/LeaveRequestCard";
 import { supabase } from "@/integrations/supabase/client";
-import { format } from "date-fns";
+import { format, parseISO } from "date-fns";
 
 interface LeaveRequestHistoryProps {
   employeeId: string;
@@ -23,6 +27,7 @@ interface LeaveRequest {
 }
 
 export function LeaveRequestHistory({ employeeId }: LeaveRequestHistoryProps) {
+  const [withdrawing, setWithdrawing] = useState<CardLeaveRequest | null>(null);
   const { data: requests, isLoading } = useQuery({
     queryKey: ["leave-requests", employeeId],
     queryFn: async () => {
@@ -62,8 +67,30 @@ export function LeaveRequestHistory({ employeeId }: LeaveRequestHistoryProps) {
 
   const formatRange = (start: string, end: string) =>
     start === end
-      ? format(new Date(start), "MMM d, yyyy")
-      : `${format(new Date(start), "MMM d")} – ${format(new Date(end), "MMM d, yyyy")}`;
+      ? format(parseISO(start), "MMM d, yyyy")
+      : `${format(parseISO(start), "MMM d")} – ${format(parseISO(end), "MMM d, yyyy")}`;
+
+  const startWithdraw = (request: LeaveRequest) =>
+    setWithdrawing({
+      id: request.id,
+      employee: { name: "You", department: "" },
+      type: request.leave_types?.name || "Leave",
+      startDate: format(parseISO(request.start_date), "MMM d, yyyy"),
+      endDate: format(parseISO(request.end_date), "MMM d, yyyy"),
+      startDateISO: request.start_date,
+      endDateISO: request.end_date,
+      days: Number(request.days_count),
+      reason: request.reason || "",
+      status: request.status,
+    });
+
+  const withdrawButton = (request: LeaveRequest) =>
+    request.status === "pending" ? (
+      <Button size="sm" variant="outline" className="h-10 sm:h-8" onClick={() => startWithdraw(request)}>
+        <Undo2 className="mr-1 h-4 w-4" aria-hidden="true" />
+        Withdraw
+      </Button>
+    ) : null;
 
   const renderGroup = (title: string, items: NonNullable<typeof requests>) => (
     <div>
@@ -76,6 +103,9 @@ export function LeaveRequestHistory({ employeeId }: LeaveRequestHistoryProps) {
               <TableHead>Dates</TableHead>
               <TableHead>Days</TableHead>
               <TableHead>Status</TableHead>
+              <TableHead className="w-28">
+                <span className="sr-only">Actions</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -89,6 +119,7 @@ export function LeaveRequestHistory({ employeeId }: LeaveRequestHistoryProps) {
                     {formatStatus(request.status)}
                   </Badge>
                 </TableCell>
+                <TableCell className="text-right">{withdrawButton(request)}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -103,9 +134,12 @@ export function LeaveRequestHistory({ employeeId }: LeaveRequestHistoryProps) {
                 {formatRange(request.start_date, request.end_date)} · {pluralizeDays(Number(request.days_count))}
               </p>
             </div>
-            <Badge variant="outline" className={statusBadgeClass(request.status)}>
-              {formatStatus(request.status)}
-            </Badge>
+            <div className="flex shrink-0 flex-col items-end gap-2">
+              <Badge variant="outline" className={statusBadgeClass(request.status)}>
+                {formatStatus(request.status)}
+              </Badge>
+              {withdrawButton(request)}
+            </div>
           </li>
         ))}
       </ul>
@@ -133,6 +167,7 @@ export function LeaveRequestHistory({ employeeId }: LeaveRequestHistoryProps) {
           </div>
         )}
       </CardContent>
+      <LeaveChangeDialog request={withdrawing} mode={withdrawing ? "withdraw" : null} onClose={() => setWithdrawing(null)} />
     </Card>
   );
 }

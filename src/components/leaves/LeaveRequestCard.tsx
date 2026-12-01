@@ -2,9 +2,11 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Check, X, Calendar, Clock, UserCheck } from "lucide-react";
+import { format, parseISO } from "date-fns";
+import { Check, X, Calendar, CalendarCog, Clock, Undo2, UserCheck, Ban } from "lucide-react";
 import { statusBadgeClass, formatStatus, pluralizeDays } from "@/lib/statusStyles";
 import { leaveTypeBadgeClass } from "./typeBadgeStyles";
+import type { LeaveRequestChange } from "@/hooks/useLeaveChanges";
 
 export interface LeaveRequest {
   id: string;
@@ -35,9 +37,40 @@ interface LeaveRequestCardProps {
   request: LeaveRequest;
   onApprove?: (id: string) => void;
   onReject?: (id: string) => void;
+  /** The employee withdraws their own pending request */
+  onWithdraw?: (id: string) => void;
+  /** A manager or HR cancels an approved leave */
+  onCancelLeave?: (id: string) => void;
+  /** A manager or HR moves or shortens an approved leave */
+  onChangeDates?: (id: string) => void;
+  /** Latest withdrawal, cancellation or date change */
+  change?: LeaveRequestChange;
 }
 
-export function LeaveRequestCard({ request, onApprove, onReject }: LeaveRequestCardProps) {
+const shortRange = (start: string, end: string) => {
+  const s = parseISO(start);
+  const e = parseISO(end);
+  return start === end ? format(s, "MMM d") : `${format(s, "MMM d")} – ${format(e, "MMM d")}`;
+};
+
+function changeNote(change: LeaveRequestChange): string {
+  if (change.action === "withdrawn") return "Withdrawn by the employee";
+  if (change.action === "cancelled") return `Cancelled after approval${change.reason ? `: ${change.reason}` : ""}`;
+  return `Dates changed from ${shortRange(change.oldStart, change.oldEnd)} (${pluralizeDays(change.oldDays)})${
+    change.reason ? `: ${change.reason}` : ""
+  }`;
+}
+
+export function LeaveRequestCard({
+  request,
+  onApprove,
+  onReject,
+  onWithdraw,
+  onCancelLeave,
+  onChangeDates,
+  change,
+}: LeaveRequestCardProps) {
+  const canChangeApproved = request.status === "approved" && (onCancelLeave || onChangeDates);
   return (
     <Card className="overflow-hidden transition-all duration-300 hover:shadow-lg">
       <CardContent className="p-4 sm:p-6">
@@ -93,10 +126,45 @@ export function LeaveRequestCard({ request, onApprove, onReject }: LeaveRequestC
                   Note: {request.reviewNotes}
                 </p>
               )}
+              {change && (
+                <p className="mt-1 break-words text-xs text-muted-foreground">
+                  {changeNote(change)} · {format(new Date(change.createdAt), "MMM d, yyyy")}
+                </p>
+              )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2 pl-[52px] sm:pl-0">
-            {request.status === "pending" && (onApprove || onReject) ? (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 pl-[52px] sm:pl-0">
+            {request.status === "pending" && onWithdraw && (
+              <Button size="sm" variant="outline" className="h-10 sm:h-9" onClick={() => onWithdraw(request.id)}>
+                <Undo2 className="mr-1 h-4 w-4" aria-hidden="true" />
+                Withdraw
+              </Button>
+            )}
+            {canChangeApproved && (
+              <>
+                <Badge variant="outline" className={statusBadgeClass(request.status)}>
+                  {formatStatus(request.status)}
+                </Badge>
+                {onChangeDates && (
+                  <Button size="sm" variant="outline" className="h-10 sm:h-9" onClick={() => onChangeDates(request.id)}>
+                    <CalendarCog className="mr-1 h-4 w-4" aria-hidden="true" />
+                    Change dates
+                  </Button>
+                )}
+                {onCancelLeave && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-10 border-destructive/30 text-red-700 hover:bg-destructive/10 dark:text-red-400 sm:h-9"
+                    onClick={() => onCancelLeave(request.id)}
+                  >
+                    <Ban className="mr-1 h-4 w-4" aria-hidden="true" />
+                    Cancel leave
+                  </Button>
+                )}
+              </>
+            )}
+            {canChangeApproved ? null : request.status === "pending" && (onApprove || onReject) ? (
               <>
                 {onApprove && (
                   <Button

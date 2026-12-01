@@ -184,7 +184,7 @@ INSERT INTO public.employee_bank_details (employee_id, bank_name, bank_account_n
 INSERT INTO public.payroll_records (employee_id, month, year, basic_salary, net_salary) VALUES
   ('00000000-0000-0000-0000-00000000000a', 9, 2026, 100, 100),
   ('00000000-0000-0000-0000-00000000000b', 9, 2026, 100, 100);
-INSERT INTO public.leave_types (id, name) VALUES ('20000000-0000-0000-0000-000000000001', 'Casual');
+INSERT INTO public.leave_types (id, name, days_per_year) VALUES ('20000000-0000-0000-0000-000000000001', 'Casual', 12);
 INSERT INTO public.leave_requests (id, employee_id, leave_type_id, start_date, end_date, days_count) VALUES
   ('30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000a',
    '20000000-0000-0000-0000-000000000001', '2026-10-10', '2026-10-11', 2);
@@ -434,10 +434,11 @@ SELECT tests.after('self-submitted leave is always pending', 'alice',
             '20000000-0000-0000-0000-000000000001', '2026-11-01', '2026-11-02', 2, 'approved',
             '00000000-0000-0000-0000-000000000003')$$,
   $$(SELECT status = 'pending' AND reviewed_by IS NULL FROM leave_requests WHERE id = '30000000-0000-0000-0000-000000000002')$$);
-SELECT tests.fails('negative leave days are rejected', 'alice',
-  $$INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
-    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000001', '2026-11-01', '2026-11-02', -30)$$,
-  'leave_requests_days_positive');
+SELECT tests.after('the database counts leave days itself', 'alice',
+  $$INSERT INTO leave_requests (id, employee_id, leave_type_id, start_date, end_date, days_count)
+    VALUES ('30000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-00000000000a',
+            '20000000-0000-0000-0000-000000000001', '2026-11-01', '2026-11-02', -30)$$,
+  $$(SELECT days_count = 1 FROM leave_requests WHERE id = '30000000-0000-0000-0000-000000000003')$$);
 SELECT tests.fails('employees cannot file leave for colleagues', 'alice',
   $$INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
     VALUES ('00000000-0000-0000-0000-00000000000b', '20000000-0000-0000-0000-000000000001', '2026-11-01', '2026-11-02', 1)$$,
@@ -842,6 +843,139 @@ SELECT tests.after('reverted payroll can be edited again', 'hr',
   $$UPDATE payroll_records SET status = 'draft', paid_at = NULL WHERE id = 'b0000000-0000-0000-0000-000000000001';
     UPDATE payroll_records SET net_salary = 19000 WHERE id = 'b0000000-0000-0000-0000-000000000001'$$,
   $$(SELECT net_salary = 19000 FROM payroll_records WHERE id = 'b0000000-0000-0000-0000-000000000001')$$);
+
+-- ===========================================================================
+-- Leave balances, carry forward and changes after approval
+-- ===========================================================================
+INSERT INTO public.leave_types (id, name, days_per_year, carry_forward_max, is_paid) VALUES
+  ('20000000-0000-0000-0000-000000000002', 'Annual', 12, 5, true),
+  ('20000000-0000-0000-0000-000000000003', 'Unpaid', 0, 0, false);
+INSERT INTO public.employee_leave_eligibility (employee_id, leave_type_id) VALUES
+  ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000002'),
+  ('00000000-0000-0000-0000-00000000000b', '20000000-0000-0000-0000-000000000002');
+INSERT INTO public.company_events (title, event_date, event_type, is_holiday) VALUES
+  ('Christmas', '2026-12-25', 'holiday', true);
+-- 2026: Alice took 4 days of Annual leave, Bob 10
+INSERT INTO public.leave_requests (id, employee_id, leave_type_id, start_date, end_date, days_count, status) VALUES
+  ('30000000-0000-0000-0000-000000000010', '00000000-0000-0000-0000-00000000000a',
+   '20000000-0000-0000-0000-000000000002', '2026-03-02', '2026-03-05', 4, 'approved'),
+  ('30000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-00000000000b',
+   '20000000-0000-0000-0000-000000000002', '2026-04-06', '2026-04-17', 10, 'approved');
+UPDATE public.organization_settings SET setting_value = '{"year": 2027}'
+  WHERE setting_key = 'leave_carry_forward_start_year';
+UPDATE public.employees SET date_of_birth = '1992-02-29' WHERE id = '00000000-0000-0000-0000-00000000000a';
+
+SELECT tests.after('carry forward: unused annual leave rolls over, capped at 5', 'system',
+  $$SELECT compute_leave_carry_forward(2027)$$,
+  $$(SELECT days = 5 FROM leave_carry_forwards WHERE employee_id = '00000000-0000-0000-0000-00000000000a' AND year = 2027)
+    AND (SELECT days = 2 FROM leave_carry_forwards WHERE employee_id = '00000000-0000-0000-0000-00000000000b' AND year = 2027)
+    AND (SELECT count(*) = 2 FROM leave_carry_forwards)$$);
+SELECT tests.after('carry forward: nothing before the start year', 'system',
+  $$SELECT compute_leave_carry_forward(2026)$$,
+  $$(SELECT count(*) = 0 FROM leave_carry_forwards)$$);
+SELECT tests.after('carry forward: the yearly job keeps HR''s adjustment', 'hr',
+  $$SELECT set_leave_carry_forward('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000002', 2027, 3, 'Agreed with Alice');
+    SELECT tests.logout();
+    SELECT compute_leave_carry_forward(2027)$$,
+  $$(SELECT days = 3 AND computed_days IS NULL AND adjust_reason = 'Agreed with Alice'
+     FROM leave_carry_forwards WHERE employee_id = '00000000-0000-0000-0000-00000000000a' AND year = 2027)$$);
+SELECT tests.fails('users cannot run the carry forward job', 'hr',
+  $$SELECT compute_leave_carry_forward(2027)$$, 'permission denied');
+SELECT tests.fails('employees cannot adjust carry forward', 'alice',
+  $$SELECT set_leave_carry_forward('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000002', 2027, 5, 'More')$$,
+  'permission');
+SELECT tests.fails('a carry forward adjustment needs a reason', 'hr',
+  $$SELECT set_leave_carry_forward('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000002', 2027, 5, ' ')$$,
+  'reason');
+SELECT tests.fails('carry forwards cannot be written directly', 'hr',
+  $$INSERT INTO leave_carry_forwards (employee_id, leave_type_id, year, days)
+    VALUES ('00000000-0000-0000-0000-00000000000b', '20000000-0000-0000-0000-000000000002', 2027, 5)$$,
+  'row-level security');
+
+INSERT INTO public.leave_carry_forwards (employee_id, leave_type_id, year, days, computed_days) VALUES
+  ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000002', 2027, 5, 5);
+SELECT tests.rows('employees see their own balance with carry forward', 'alice',
+  $$SELECT * FROM leave_balance('00000000-0000-0000-0000-00000000000a', 2027)
+    WHERE leave_type_name = 'Annual' AND allowance = 12 AND carried = 5 AND used = 0$$, 1);
+SELECT tests.rows('managers see their reports'' balance', 'manager',
+  $$SELECT * FROM leave_balance('00000000-0000-0000-0000-00000000000a', 2026) WHERE leave_type_name = 'Annual' AND used = 4$$, 1);
+SELECT tests.fails('employees cannot see a colleague''s balance', 'bob',
+  $$SELECT * FROM leave_balance('00000000-0000-0000-0000-00000000000a', 2026)$$, 'own leave balance');
+
+SELECT tests.fails('paid leave beyond the balance is refused', 'alice',
+  $$INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
+    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000002', '2026-11-02', '2026-11-13', 10)$$,
+  'Not enough leave left: 10 requested, 8 available');
+SELECT tests.fails('pending requests count against the balance', 'alice',
+  $$INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
+    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000002', '2026-11-02', '2026-11-06', 5);
+    INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
+    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000002', '2026-11-09', '2026-11-12', 4)$$,
+  '4 requested, 3 available');
+SELECT tests.after('holidays and weekends are not counted', 'alice',
+  $$INSERT INTO leave_requests (id, employee_id, leave_type_id, start_date, end_date, days_count)
+    VALUES ('30000000-0000-0000-0000-000000000012', '00000000-0000-0000-0000-00000000000a',
+            '20000000-0000-0000-0000-000000000002', '2026-12-21', '2026-12-27', 7)$$,
+  $$(SELECT days_count = 4 FROM leave_requests WHERE id = '30000000-0000-0000-0000-000000000012')$$);
+SELECT tests.rows('unpaid leave has no balance limit', 'alice',
+  $$INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
+    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000003', '2026-11-02', '2026-11-27', 20)$$, 1);
+
+-- A pending and an approved request of Alice's to act on
+INSERT INTO public.leave_requests (id, employee_id, leave_type_id, start_date, end_date, days_count, status) VALUES
+  ('30000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-00000000000a',
+   '20000000-0000-0000-0000-000000000002', '2026-11-16', '2026-11-17', 2, 'pending'),
+  ('30000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-00000000000a',
+   '20000000-0000-0000-0000-000000000002', '2026-11-23', '2026-11-25', 3, 'approved');
+
+SELECT tests.after('employees withdraw their own pending request; the manager is told', 'alice',
+  $$SELECT withdraw_leave_request('30000000-0000-0000-0000-000000000020')$$,
+  $$(SELECT status = 'cancelled' FROM leave_requests WHERE id = '30000000-0000-0000-0000-000000000020')
+    AND EXISTS (SELECT 1 FROM leave_request_changes WHERE leave_request_id = '30000000-0000-0000-0000-000000000020' AND action = 'withdrawn')
+    AND EXISTS (SELECT 1 FROM notifications WHERE user_id = tests.uid('manager') AND title = 'Leave request withdrawn')$$);
+SELECT tests.fails('employees cannot withdraw a colleague''s request', 'bob',
+  $$SELECT withdraw_leave_request('30000000-0000-0000-0000-000000000020')$$, 'not found');
+SELECT tests.fails('an approved leave cannot be withdrawn', 'alice',
+  $$SELECT withdraw_leave_request('30000000-0000-0000-0000-000000000021')$$, 'Only a pending request');
+SELECT tests.after('managers cancel their report''s approved leave with a reason', 'manager',
+  $$SELECT cancel_leave_request('30000000-0000-0000-0000-000000000021', 'Needed for the release')$$,
+  $$(SELECT status = 'cancelled' FROM leave_requests WHERE id = '30000000-0000-0000-0000-000000000021')
+    AND EXISTS (SELECT 1 FROM leave_request_changes WHERE leave_request_id = '30000000-0000-0000-0000-000000000021'
+                AND action = 'cancelled' AND reason = 'Needed for the release' AND changed_by = tests.uid('manager'))
+    AND EXISTS (SELECT 1 FROM notifications WHERE user_id = tests.uid('alice') AND title = 'Leave cancelled')$$);
+SELECT tests.after('HR can cancel past approved leave', 'hr',
+  $$SELECT cancel_leave_request('30000000-0000-0000-0000-000000000010', 'Worked that week')$$,
+  $$(SELECT status = 'cancelled' FROM leave_requests WHERE id = '30000000-0000-0000-0000-000000000010')$$);
+SELECT tests.fails('cancelling needs a reason', 'manager',
+  $$SELECT cancel_leave_request('30000000-0000-0000-0000-000000000021', '')$$, 'reason');
+SELECT tests.fails('employees cannot cancel their own approved leave', 'alice',
+  $$SELECT cancel_leave_request('30000000-0000-0000-0000-000000000021', 'Changed my mind')$$, 'own approved leave');
+SELECT tests.fails('other employees cannot cancel someone''s leave', 'bob',
+  $$SELECT cancel_leave_request('30000000-0000-0000-0000-000000000021', 'No')$$, 'manager or HR');
+SELECT tests.fails('managers cannot cancel approved leave by editing it directly', 'manager',
+  $$UPDATE leave_requests SET status = 'cancelled' WHERE id = '30000000-0000-0000-0000-000000000021'$$, 'Cancel leave');
+SELECT tests.after('managers change the dates of an approved leave; days are counted again', 'manager',
+  $$SELECT change_leave_dates('30000000-0000-0000-0000-000000000021', '2026-11-23', '2026-11-23', 'Came back early')$$,
+  $$(SELECT status = 'approved' AND days_count = 1 AND end_date = '2026-11-23'
+     FROM leave_requests WHERE id = '30000000-0000-0000-0000-000000000021')
+    AND EXISTS (SELECT 1 FROM leave_request_changes WHERE leave_request_id = '30000000-0000-0000-0000-000000000021'
+                AND action = 'dates_changed' AND old_days = 3 AND new_days = 1)$$);
+SELECT tests.fails('changed dates are checked against the balance', 'manager',
+  $$SELECT change_leave_dates('30000000-0000-0000-0000-000000000021', '2026-11-23', '2026-12-08', 'Extended')$$,
+  'Not enough leave left');
+
+SELECT tests.rows('everyone sees who is on leave', 'bob',
+  $$SELECT * FROM company_leave_calendar('2026-11-01', '2026-11-30')
+    WHERE employee_name = 'Alice A' AND leave_type = 'Annual'$$, 1);
+SELECT tests.fails('people without an employee record or access cannot see the leave calendar', 'dave',
+  $$SELECT * FROM company_leave_calendar('2026-11-01', '2026-11-30')$$, 'Not available');
+SELECT tests.fails('logged-out users cannot see the leave calendar', 'anon',
+  $$SELECT * FROM company_leave_calendar('2026-11-01', '2026-11-30')$$, 'permission denied');
+SELECT tests.rows('everyone sees birthdays (Feb 29 falls on Feb 28) and anniversaries', 'bob',
+  $$SELECT * FROM upcoming_celebrations('2027-01-01', '2027-03-01')
+    WHERE employee_name = 'Alice A'
+      AND ((kind = 'birthday' AND celebration_date = '2027-02-28' AND years IS NULL)
+        OR (kind = 'anniversary' AND celebration_date = '2027-01-01' AND years = 2))$$, 2);
 
 -- ===========================================================================
 -- Blocked users

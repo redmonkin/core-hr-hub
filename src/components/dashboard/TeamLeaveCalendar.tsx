@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { ChevronLeft, ChevronRight, Users, CalendarDays } from "lucide-react";
-import { useTeamLeaves, useIsManager } from "@/hooks/useTeamLeaves";
+import { useCompanyLeaveCalendar } from "@/hooks/useCompanyCalendar";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   format,
@@ -22,39 +22,17 @@ import {
 } from "date-fns";
 import { cn } from "@/lib/utils";
 
+/** Approved leave of everyone in the company, a month at a time. */
 export function TeamLeaveCalendar() {
   const [currentMonth, setCurrentMonth] = useState(new Date());
-  const [selectedDate, setSelectedDate] = useState<Date | undefined>(undefined);
-  
-  const { data: isManager, isLoading: loadingManager } = useIsManager();
-  const { data: fetchedLeaves = [], isLoading } = useTeamLeaves(currentMonth);
+  const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
 
-  // Only keep leaves that actually overlap the month on screen (the query's date filter is loose).
   const monthStart = startOfMonth(currentMonth);
   const monthEnd = endOfMonth(currentMonth);
-  const teamLeaves = fetchedLeaves.filter((leave) => {
-    const start = parseISO(leave.start_date);
-    const end = parseISO(leave.end_date);
-    return start <= monthEnd && end >= monthStart;
-  });
-
-  // Don't render if user is not a manager
-  if (loadingManager) {
-    return (
-      <Card>
-        <CardHeader>
-          <Skeleton className="h-6 w-40" />
-        </CardHeader>
-        <CardContent>
-          <Skeleton className="h-64 w-full" />
-        </CardContent>
-      </Card>
-    );
-  }
-
-  if (!isManager) {
-    return null;
-  }
+  const { data: teamLeaves = [], isLoading } = useCompanyLeaveCalendar(
+    format(monthStart, "yyyy-MM-dd"),
+    format(monthEnd, "yyyy-MM-dd"),
+  );
 
   const handlePrevMonth = () => setCurrentMonth(subMonths(currentMonth, 1));
   const handleNextMonth = () => setCurrentMonth(addMonths(currentMonth, 1));
@@ -62,8 +40,8 @@ export function TeamLeaveCalendar() {
   // Get leaves that overlap with selected date
   const selectedDateLeaves = selectedDate
     ? teamLeaves.filter((leave) => {
-        const start = parseISO(leave.start_date);
-        const end = parseISO(leave.end_date);
+        const start = parseISO(leave.startDate);
+        const end = parseISO(leave.endDate);
         return isWithinInterval(selectedDate, { start, end }) || 
                isSameDay(selectedDate, start) || 
                isSameDay(selectedDate, end);
@@ -72,8 +50,8 @@ export function TeamLeaveCalendar() {
 
   // Get all dates that have leaves
   const leaveDates = teamLeaves.flatMap((leave) => {
-    const start = maxDate([parseISO(leave.start_date), monthStart]);
-    const end = minDate([parseISO(leave.end_date), monthEnd]);
+    const start = maxDate([parseISO(leave.startDate), monthStart]);
+    const end = minDate([parseISO(leave.endDate), monthEnd]);
     return start <= end ? eachDayOfInterval({ start, end }) : [];
   });
 
@@ -119,11 +97,11 @@ export function TeamLeaveCalendar() {
           </Button>
         </div>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent>
         {isLoading ? (
           <Skeleton className="h-64 w-full" />
         ) : (
-          <>
+          <div className="grid gap-6 sm:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
             <Calendar
               mode="single"
               showOutsideDays={false}
@@ -152,7 +130,7 @@ export function TeamLeaveCalendar() {
             />
 
             {/* Leaves for selected date */}
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                 <CalendarDays className="h-4 w-4" aria-hidden="true" />
                 {selectedDate ? format(selectedDate, "EEEE, MMMM d") : "Select a date"}
@@ -166,27 +144,28 @@ export function TeamLeaveCalendar() {
                       className="flex items-center gap-3 rounded-lg bg-muted/50 p-2"
                     >
                       <Avatar className="h-8 w-8">
-                        <AvatarImage src={leave.employee_avatar || undefined} />
+                        <AvatarImage src={leave.avatarUrl ?? undefined} />
                         <AvatarFallback className="text-xs">
-                          {leave.employee_name.split(" ").map((n) => n[0]).join("")}
+                          {leave.employeeName.split(" ").map((n) => n[0]).join("")}
                         </AvatarFallback>
                       </Avatar>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">{leave.employee_name}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {leave.start_date === leave.end_date
-                            ? format(parseISO(leave.start_date), "MMM d")
-                            : `${format(parseISO(leave.start_date), "MMM d")} – ${format(parseISO(leave.end_date), "MMM d")}`}
+                        <p className="text-sm font-medium truncate">{leave.employeeName}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {leave.department ? `${leave.department} · ` : ""}
+                          {leave.startDate === leave.endDate
+                            ? format(parseISO(leave.startDate), "MMM d")
+                            : `${format(parseISO(leave.startDate), "MMM d")} – ${format(parseISO(leave.endDate), "MMM d")}`}
                         </p>
                       </div>
                       <Badge variant="outline" className="text-xs shrink-0 whitespace-nowrap">
-                        {leave.leave_type}
+                        {leave.leaveType}
                       </Badge>
                     </div>
                   ))}
                 </div>
               ) : selectedDate ? (
-                <p className="text-sm text-muted-foreground py-2">No team members on leave</p>
+                <p className="text-sm text-muted-foreground py-2">Nobody is on leave</p>
               ) : (
                 <p className="text-sm text-muted-foreground py-2">
                   {teamLeaves.length > 0 ? (
@@ -200,7 +179,7 @@ export function TeamLeaveCalendar() {
                 </p>
               )}
             </div>
-          </>
+          </div>
         )}
       </CardContent>
     </Card>

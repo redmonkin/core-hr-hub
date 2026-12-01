@@ -2,92 +2,21 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Cake, Award, PartyPopper } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
 import { Skeleton } from "@/components/ui/skeleton";
-import { format, parseISO, addDays, isSameDay, differenceInYears } from "date-fns";
+import { format, parseISO, addDays, isSameDay } from "date-fns";
+import { localToday, useUpcomingCelebrations } from "@/hooks/useCompanyCalendar";
 
-interface Celebration {
-  id: string;
-  employeeName: string;
-  avatarUrl?: string;
-  type: "birthday" | "anniversary";
-  date: Date;
-  years?: number; // For anniversaries
-}
-
+/** Birthdays and work anniversaries of everyone in the next 14 days. */
 export function UpcomingCelebrations() {
-  const today = new Date();
-  const next14Days = addDays(today, 14);
+  const todayISO = localToday();
+  const today = parseISO(todayISO);
+  const { data: celebrations = [], isLoading } = useUpcomingCelebrations(
+    todayISO,
+    format(addDays(today, 14), "yyyy-MM-dd"),
+  );
 
-  const { data: celebrations = [], isLoading } = useQuery({
-    queryKey: ["upcoming-celebrations"],
-    queryFn: async () => {
-      const { data: employees, error } = await supabase
-        .from("employees")
-        .select("id, first_name, last_name, avatar_url, date_of_birth, hire_date")
-        .eq("status", "active");
-
-      if (error) throw error;
-      if (!employees) return [];
-
-      const upcomingCelebrations: Celebration[] = [];
-      const currentYear = today.getFullYear();
-
-      employees.forEach((emp) => {
-        // Check birthday
-        if (emp.date_of_birth) {
-          const dob = parseISO(emp.date_of_birth);
-          const birthdayThisYear = new Date(currentYear, dob.getMonth(), dob.getDate());
-          
-          // If birthday already passed this year, check next year
-          if (birthdayThisYear < today) {
-            birthdayThisYear.setFullYear(currentYear + 1);
-          }
-          
-          if (birthdayThisYear <= next14Days) {
-            upcomingCelebrations.push({
-              id: `${emp.id}-birthday`,
-              employeeName: `${emp.first_name} ${emp.last_name}`,
-              avatarUrl: emp.avatar_url || undefined,
-              type: "birthday",
-              date: birthdayThisYear,
-            });
-          }
-        }
-
-        // Check work anniversary
-        if (emp.hire_date) {
-          const hireDate = parseISO(emp.hire_date);
-          const anniversaryThisYear = new Date(currentYear, hireDate.getMonth(), hireDate.getDate());
-          
-          // If anniversary already passed this year, check next year
-          if (anniversaryThisYear < today) {
-            anniversaryThisYear.setFullYear(currentYear + 1);
-          }
-          
-          if (anniversaryThisYear <= next14Days) {
-            const years = differenceInYears(anniversaryThisYear, hireDate);
-            if (years > 0) { // Only show if at least 1 year
-              upcomingCelebrations.push({
-                id: `${emp.id}-anniversary`,
-                employeeName: `${emp.first_name} ${emp.last_name}`,
-                avatarUrl: emp.avatar_url || undefined,
-                type: "anniversary",
-                date: anniversaryThisYear,
-                years,
-              });
-            }
-          }
-        }
-      });
-
-      // Sort by date
-      return upcomingCelebrations.sort((a, b) => a.date.getTime() - b.date.getTime());
-    },
-  });
-
-  const formatCelebrationDate = (date: Date) => {
+  const formatCelebrationDate = (iso: string) => {
+    const date = parseISO(iso);
     if (isSameDay(date, today)) return "Today";
     if (isSameDay(date, addDays(today, 1))) return "Tomorrow";
     return format(date, "EEE, MMM d");
@@ -117,11 +46,11 @@ export function UpcomingCelebrations() {
           <div className="space-y-3">
             {celebrations.slice(0, 5).map((celebration) => (
               <div
-                key={celebration.id}
+                key={`${celebration.employeeId}-${celebration.kind}`}
                 className="flex items-center gap-3 rounded-lg bg-muted/50 p-2"
               >
                 <Avatar className="h-8 w-8">
-                  <AvatarImage src={celebration.avatarUrl} />
+                  <AvatarImage src={celebration.avatarUrl ?? undefined} />
                   <AvatarFallback className="text-xs">
                     {celebration.employeeName
                       .split(" ")
@@ -138,12 +67,12 @@ export function UpcomingCelebrations() {
                 <Badge 
                   variant="outline" 
                   className={`text-xs shrink-0 gap-1 ${
-                    celebration.type === "birthday" 
+                    celebration.kind === "birthday" 
                       ? "border-pink-200 bg-pink-50 text-pink-800 dark:border-pink-800 dark:bg-pink-950 dark:text-pink-300" 
                       : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300"
                   }`}
                 >
-                  {celebration.type === "birthday" ? (
+                  {celebration.kind === "birthday" ? (
                     <>
                       <Cake className="h-3 w-3" />
                       Birthday
@@ -159,7 +88,7 @@ export function UpcomingCelebrations() {
             ))}
             {celebrations.length > 5 && (
               <p className="text-xs text-muted-foreground text-center">
-                +{celebrations.length - 5} more this month
+                +{celebrations.length - 5} more in the next two weeks
               </p>
             )}
           </div>

@@ -199,8 +199,9 @@ select cron.schedule('onboarding-reminders-daily', '0 9 * * *', $$
     body := '{}'::jsonb);
 $$);
 
--- This week's company events: Mondays at 08:00 UTC
-select cron.schedule('weekly-event-notifications', '0 8 * * 1', $$
+-- Next week's holidays, events, who's on leave and celebrations: Mondays at
+-- 03:30 UTC (09:00 IST). The email covers the following Monday to Sunday.
+select cron.schedule('weekly-event-notifications', '30 3 * * 1', $$
   select net.http_post(
     url := 'https://<project-ref>.supabase.co/functions/v1/event-notification',
     headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', '<CRON_SECRET>'),
@@ -212,6 +213,13 @@ $$);
 -- Runs inside the database, so no URL or secret is needed.
 select cron.schedule('process-employee-exits', '30 0 * * *', $$
   select public.process_employee_exits();
+$$);
+
+-- Carry unused leave into the new year (leave types' "carry forward up to"):
+-- daily at 18:35 UTC (00:05 IST), for the IST year. It only adds what's
+-- missing, so it keeps HR's adjustments and catches up if a run is missed.
+select cron.schedule('leave-carry-forward', '35 18 * * *', $$
+  select public.compute_leave_carry_forward(extract(year from now() at time zone 'Asia/Kolkata')::int);
 $$);
 
 -- Apply salary revisions whose effective date has come and email those

@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { CalendarIcon, Send, Loader2, AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { format, differenceInDays, subDays, startOfDay, eachDayOfInterval, isWeekend, parseISO, isSameDay } from "date-fns";
+import { format, subDays, startOfDay } from "date-fns";
 import { useLeaveTypes, useSubmitLeaveRequest } from "@/hooks/useLeaveRequests";
 import { useLeaveEligibility } from "@/hooks/useLeaveEligibility";
 import { useQuery } from "@tanstack/react-query";
@@ -18,6 +18,18 @@ import { useCompanyHolidays } from "@/hooks/useCompanyHolidays";
 import { Badge } from "@/components/ui/badge";
 import { DialogFooter } from "@/components/ui/dialog";
 import { pluralizeDays } from "@/lib/statusStyles";
+import { useLeaveBalances } from "@/hooks/useLeaveBalances";
+import { countLeaveDays, paidLeaveLeft, type EmployeeLeaveBalance } from "@/lib/leaveBalances";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 const UNPAID_LEAVE_NAME = "Unpaid Leave";
 
@@ -34,6 +46,7 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
   const [startDate, setStartDate] = useState<Date>();
   const [endDate, setEndDate] = useState<Date>();
   const [reason, setReason] = useState("");
+  const [unpaidWarningOpen, setUnpaidWarningOpen] = useState(false);
 
   const { data: allLeaveTypes, isLoading: isLoadingTypes } = useLeaveTypes();
   const { data: eligibility } = useLeaveEligibility(employeeId);
@@ -87,49 +100,22 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
     return allocated;
   }, [allLeaveTypes, eligibility, unpaidLeaveType]);
 
-  // Fetch approved leave requests to calculate used days
-  const { data: approvedRequests } = useQuery({
-    queryKey: ["leave-used-days", employeeId, currentYear],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("leave_requests")
-        .select("leave_type_id, days_count")
-        .eq("employee_id", employeeId)
-        .eq("status", "approved")
-        .gte("start_date", `${currentYear}-01-01`)
-        .lte("start_date", `${currentYear}-12-31`);
-      if (error) throw error;
-      return data;
-    },
-    enabled: !!employeeId,
-  });
-
   const isUnpaid = !!unpaidLeaveType && leaveTypeId === unpaidLeaveType.id;
 
+  // Balances for the year the leave starts in (allowance + carried forward,
+  // minus approved and pending days). The database enforces the same numbers.
+  const balanceYear = startDate?.getFullYear() ?? currentYear;
+  const { data: balanceRows = [] } = useLeaveBalances(employeeId, balanceYear);
   const leaveBalances = useMemo(() => {
-    if (!leaveTypes) return {};
-    const balances: Record<string, { total: number; used: number; remaining: number }> = {};
-    leaveTypes.forEach((type) => {
-      // Skip balance tracking for Unpaid Leave (unlimited)
-      if (type.id === unpaidLeaveType?.id) return;
-      const used = approvedRequests
-        ?.filter((r) => r.leave_type_id === type.id)
-        .reduce((sum, r) => sum + r.days_count, 0) || 0;
-      balances[type.id] = {
-        total: type.days_per_year,
-        used,
-        remaining: type.days_per_year - used,
-      };
-    });
-    return balances;
-  }, [leaveTypes, approvedRequests, unpaidLeaveType]);
-
+    const map: Record<string, EmployeeLeaveBalance> = {};
+    for (const b of balanceRows) map[b.leaveTypeId] = b;
+    return map;
+  }, [balanceRows]);
+  const paidLeft = useMemo(() => paidLeaveLeft(balanceRows), [balanceRows]);
 
   const daysCount = useMemo(() => {
     if (!startDate || !endDate) return 0;
-    const holidayDates = holidays.map((h) => parseISO(h.event_date));
-    return eachDayOfInterval({ start: startDate, end: endDate })
-      .filter((d) => !isWeekend(d) && !holidayDates.some((hd) => isSameDay(d, hd))).length;
+    return countLeaveDays(startDate, endDate, holidays);
   }, [startDate, endDate, holidays]);
 
   const isRetroactiveRequest = useMemo(() => {
@@ -138,21 +124,23 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
     return startDate < today;
   }, [startDate]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    
+  const submit = async () => {
     if (!leaveTypeId || !startDate || !endDate) return;
 
     const selectedLeaveType = leaveTypes?.find(t => t.id === leaveTypeId);
 
-    await submitMutation.mutateAsync({
-      employeeId,
-      leaveTypeId,
-      leaveTypeName: selectedLeaveType?.name || "Leave",
-      startDate,
-      endDate,
-      reason,
-    });
+    try {
+      await submitMutation.mutateAsync({
+        employeeId,
+        leaveTypeId,
+        leaveTypeName: selectedLeaveType?.name || "Leave",
+        startDate,
+        endDate,
+        reason,
+      });
+    } catch {
+      return; // the mutation shows the error
+    }
 
     // Reset form
     setLeaveTypeId("");
@@ -162,8 +150,25 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
     onSubmitted?.();
   };
 
-  const selectedBalance = leaveTypeId && !isUnpaid ? leaveBalances[leaveTypeId] : null;
-  const exceedsBalance = !!selectedBalance && daysCount > 0 && (selectedBalance.remaining - daysCount) < 0;
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    // Warn before unpaid leave while paid leave is still available
+    if (isUnpaid && paidLeft.length > 0) {
+      setUnpaidWarningOpen(true);
+      return;
+    }
+    void submit();
+  };
+
+  const switchTo = (id: string) => {
+    setLeaveTypeId(id);
+    setUnpaidWarningOpen(false);
+  };
+
+  const selectedBalance = leaveTypeId && !isUnpaid && leaveBalances[leaveTypeId] && !leaveBalances[leaveTypeId].unlimited
+    ? leaveBalances[leaveTypeId]
+    : null;
+  const exceedsBalance = !!selectedBalance && daysCount > 0 && (selectedBalance.available - daysCount) < 0;
   const isValid = leaveTypeId && startDate && endDate && daysCount > 0 && reason.trim().length >= 10 && !exceedsBalance;
 
   const isDialog = variant === "dialog";
@@ -197,11 +202,11 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
                     variant={isSelected ? "default" : "secondary"}
                     className={cn(
                       "cursor-pointer text-xs py-1 px-2.5",
-                      bal.remaining <= 0 && "opacity-60"
+                      bal.available <= 0 && "opacity-60"
                     )}
                     onClick={() => setLeaveTypeId(type.id)}
                   >
-                    {type.name}: {bal.remaining}/{bal.total}
+                    {type.name}: {bal.available}/{bal.total}
                   </Badge>
                 );
               })}
@@ -232,7 +237,7 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
                       );
                     }
                     const bal = leaveBalances[type.id];
-                    const exhausted = bal && bal.remaining <= 0;
+                    const exhausted = bal && !bal.unlimited && bal.available <= 0;
                     return (
                       <SelectItem key={type.id} value={type.id} disabled={!!exhausted}>
                         {type.name} {type.is_paid ? "(Paid)" : "(Unpaid)"}
@@ -248,27 +253,46 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
           {selectedBalance && (
             <div className="rounded-lg border bg-muted/50 p-3 text-sm">
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Remaining</span>
-                <span className={cn("font-semibold", selectedBalance.remaining <= 0 ? "text-destructive" : "text-primary")}>
-                  {selectedBalance.remaining} of {selectedBalance.total} days
+                <span className="text-muted-foreground">Available in {balanceYear}</span>
+                <span className={cn("font-semibold", selectedBalance.available <= 0 ? "text-destructive" : "text-primary")}>
+                  {selectedBalance.available} of {selectedBalance.total} days
                 </span>
               </div>
+              {(selectedBalance.carried > 0 || selectedBalance.pending > 0) && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {[
+                    selectedBalance.carried > 0 ? `includes ${selectedBalance.carried} carried from ${balanceYear - 1}` : "",
+                    selectedBalance.pending > 0 ? `${selectedBalance.pending} waiting for approval` : "",
+                  ].filter(Boolean).join(" · ")}
+                </p>
+              )}
               {daysCount > 0 && (
                 <div className="flex items-center justify-between mt-1 pt-1 border-t">
                   <span className="text-muted-foreground">After this request</span>
-                  <span className={cn("font-semibold", (selectedBalance.remaining - daysCount) < 0 ? "text-destructive" : "text-primary")}>
-                    {pluralizeDays(selectedBalance.remaining - daysCount)}
+                  <span className={cn("font-semibold", (selectedBalance.available - daysCount) < 0 ? "text-destructive" : "text-primary")}>
+                    {pluralizeDays(selectedBalance.available - daysCount)}
                   </span>
                 </div>
               )}
             </div>
           )}
 
+          {isUnpaid && (
+            <Alert variant="default" className="border-amber-500/50 bg-amber-500/10">
+              <AlertTriangle className="h-4 w-4 text-amber-600" />
+              <AlertDescription className="text-amber-700 dark:text-amber-400">
+                Unpaid leave is deducted from your pay.
+                {paidLeft.length > 0 && ` You still have paid leave: ${paidLeft.map((b) => `${b.name} ${b.available}`).join(", ")}.`}
+              </AlertDescription>
+            </Alert>
+          )}
+
           {exceedsBalance && (
             <Alert variant="destructive">
               <AlertTriangle className="h-4 w-4" />
               <AlertDescription>
-                Not enough leave balance. You can apply for at most {selectedBalance?.remaining} day{selectedBalance?.remaining !== 1 ? "s" : ""}.
+                Not enough leave balance. You can apply for at most {selectedBalance?.available} day{selectedBalance?.available !== 1 ? "s" : ""}
+                {selectedBalance && selectedBalance.pending > 0 ? " (requests waiting for approval count)" : ""}.
               </AlertDescription>
             </Alert>
           )}
@@ -394,6 +418,39 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
               Submit request
             </Button>
           )}
+          <AlertDialog open={unpaidWarningOpen} onOpenChange={setUnpaidWarningOpen}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Apply for unpaid leave?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Unpaid leave is deducted from your pay, and you still have paid leave you could use instead:
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <ul className="space-y-1 text-sm">
+                {paidLeft.map((b) => (
+                  <li key={b.leaveTypeId} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
+                    <span>{b.name}</span>
+                    <span className="font-medium tabular-nums">{pluralizeDays(b.available)} available</span>
+                  </li>
+                ))}
+              </ul>
+              <AlertDialogFooter>
+                {paidLeft[0] && (
+                  <AlertDialogCancel onClick={() => switchTo(paidLeft[0].leaveTypeId)}>
+                    Use {paidLeft[0].name} instead
+                  </AlertDialogCancel>
+                )}
+                <AlertDialogAction
+                  onClick={() => {
+                    setUnpaidWarningOpen(false);
+                    void submit();
+                  }}
+                >
+                  Apply unpaid anyway
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </form>
   );
 

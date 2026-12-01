@@ -110,11 +110,7 @@ export function EmployeeReport() {
     queryKey: ["employee-report-leaves", selectedEmployeeId, year],
     queryFn: async () => {
       const [balancesRes, requestsRes, typesRes, eligibilityRes] = await Promise.all([
-        supabase
-          .from("leave_balances")
-          .select("leave_type_id, total_days, used_days")
-          .eq("employee_id", selectedEmployeeId)
-          .eq("year", year),
+        supabase.rpc("leave_balance", { _employee_id: selectedEmployeeId, _year: year }),
         supabase
           .from("leave_requests")
           .select("id, start_date, end_date, days_count, status, reason, leave_type_id")
@@ -150,8 +146,9 @@ export function EmployeeReport() {
         });
 
       const balances = (types).map((t) => {
+        // allowance plus days carried forward into the year
         const b = balancesRes.data?.find((b) => b.leave_type_id === t.id);
-        const total = b?.total_days ?? t.days_per_year;
+        const total = b ? b.allowance + b.carried : t.days_per_year;
         const used = usedByType.get(t.id) ?? 0;
         return {
           type_id: t.id,

@@ -3,72 +3,59 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useEffect } from "react";
 import { usePermissions } from "@/hooks/usePermissions";
+import { format, parseISO, subDays } from "date-fns";
+import { toEmployeeLeaveBalance } from "@/lib/leaveBalances";
 
-export type TodayWorkStatus = "leave" | "holiday" | "day_off" | "working";
+export type TodayWorkStatus = "leave" | "holiday" | "event" | "day_off" | "working";
 
-async function getTodayWorkStatus(employeeId: string, workingDays: number[] | null, today: string): Promise<TodayWorkStatus> {
+/**
+ * My status today: on approved leave, a company holiday, a company event (e.g.
+ * an offsite), my weekly day off, or working. `label` is the leave type, holiday
+ * or event name. `today` is the local date (yyyy-MM-dd), not UTC.
+ */
+async function getTodayWorkStatus(
+  employeeId: string,
+  workingDays: number[] | null,
+  today: string,
+): Promise<{ status: TodayWorkStatus; label?: string }> {
   const { data: myLeaves } = await supabase
     .from("leave_requests")
-    .select("id")
+    .select("id, leave_type:leave_types(name)")
     .eq("employee_id", employeeId)
     .eq("status", "approved")
     .lte("start_date", today)
-    .gte("end_date", today);
+    .gte("end_date", today)
+    .limit(1);
 
-  if ((myLeaves?.length || 0) > 0) return "leave";
+  if (myLeaves && myLeaves.length > 0) return { status: "leave", label: myLeaves[0].leave_type?.name };
 
-  const { data: holidays } = await supabase
+  // Holidays and events that started on or before today and haven't ended
+  const { data: events } = await supabase
     .from("company_events")
-    .select("event_date, end_date")
-    .eq("is_holiday", true)
-    .lte("event_date", today);
+    .select("title, event_date, end_date, is_holiday")
+    .lte("event_date", today)
+    .gte("event_date", format(subDays(parseISO(today), 60), "yyyy-MM-dd"));
 
-  const isHoliday = (holidays || []).some((h) =>
-    h.end_date ? today <= h.end_date : today === h.event_date
-  );
-  if (isHoliday) return "holiday";
+  const happening = (events || []).filter((e) => today <= (e.end_date || e.event_date));
+  const holiday = happening.find((e) => e.is_holiday);
+  if (holiday) return { status: "holiday", label: holiday.title };
+  const event = happening.find((e) => !e.is_holiday);
+  if (event) return { status: "event", label: event.title };
 
-  const todayWeekday = new Date(`${today}T00:00:00`).getDay();
+  const todayWeekday = parseISO(today).getDay();
   const days = workingDays && workingDays.length > 0 ? workingDays : [1, 2, 3, 4, 5];
-  if (!days.includes(todayWeekday)) return "day_off";
+  if (!days.includes(todayWeekday)) return { status: "day_off" };
 
-  return "working";
+  return { status: "working" };
 }
 
+/** Capped leave this year: allowance plus carried forward, used, and still available. */
 async function getEligibleLeaveTotals(employeeId: string, currentYear: number) {
-  const yearStart = `${currentYear}-01-01`;
-  const yearEnd = `${currentYear}-12-31`;
-
-  const { data: eligibility } = await supabase
-    .from("employee_leave_eligibility")
-    .select("leave_type_id")
-    .eq("employee_id", employeeId);
-
-  const eligibleLeaveTypeIds = (eligibility || []).map((row) => row.leave_type_id);
-
-  if (eligibleLeaveTypeIds.length === 0) {
-    return { totalLeaves: 0, usedLeaves: 0, availableLeaves: 0 };
-  }
-
-  const { data: leaveTypes } = await supabase
-    .from("leave_types")
-    .select("id, days_per_year")
-    .in("id", eligibleLeaveTypeIds);
-
-  const totalLeaves = leaveTypes?.reduce((sum, lt) => sum + (lt.days_per_year || 0), 0) || 0;
-
-  const { data: approvedLeaves } = await supabase
-    .from("leave_requests")
-    .select("days_count")
-    .eq("employee_id", employeeId)
-    .eq("status", "approved")
-    .in("leave_type_id", eligibleLeaveTypeIds)
-    .gte("start_date", yearStart)
-    .lte("start_date", yearEnd);
-
-  const usedLeaves = approvedLeaves?.reduce((sum, r) => sum + (r.days_count || 0), 0) || 0;
-  const availableLeaves = Math.max(totalLeaves - usedLeaves, 0);
-
+  const { data } = await supabase.rpc("leave_balance", { _employee_id: employeeId, _year: currentYear });
+  const balances = (data ?? []).map(toEmployeeLeaveBalance).filter((b) => !b.unlimited);
+  const totalLeaves = balances.reduce((sum, b) => sum + b.total, 0);
+  const usedLeaves = balances.reduce((sum, b) => sum + b.used, 0);
+  const availableLeaves = balances.reduce((sum, b) => sum + b.available, 0);
   return { totalLeaves, usedLeaves, availableLeaves };
 }
 
@@ -127,8 +114,8 @@ export function useDashboardStats() {
         }
 
         // Get my work status for today (leave / holiday / day off / working)
-        const today = new Date().toISOString().split("T")[0];
-        const todayStatus = await getTodayWorkStatus(myEmployee.id, myEmployee.working_days, today);
+        const today = format(new Date(), "yyyy-MM-dd");
+        const { status: todayStatus, label: todayLabel } = await getTodayWorkStatus(myEmployee.id, myEmployee.working_days, today);
         const amOnLeave = todayStatus === "leave";
 
         // Calculate leave balances dynamically from leave_types and approved requests
@@ -166,6 +153,7 @@ export function useDashboardStats() {
           totalEmployees: null,
           onLeaveToday: amOnLeave ? 1 : 0,
           todayStatus,
+          todayLabel,
           assetsAssigned: myAssetsCount,
           pendingPayroll: null,
           pendingApprovals,
@@ -196,8 +184,8 @@ export function useDashboardStats() {
       }
 
       // Get my work status for today (leave / holiday / day off / working)
-      const today = new Date().toISOString().split("T")[0];
-      const todayStatus = await getTodayWorkStatus(myEmployee.id, myEmployee.working_days, today);
+      const today = format(new Date(), "yyyy-MM-dd");
+      const { status: todayStatus, label: todayLabel } = await getTodayWorkStatus(myEmployee.id, myEmployee.working_days, today);
       const amOnLeave = todayStatus === "leave";
 
       // Calculate leave balances dynamically
@@ -235,6 +223,7 @@ export function useDashboardStats() {
         totalEmployees: null,
         onLeaveToday: amOnLeave ? 1 : 0,
         todayStatus,
+        todayLabel,
         assetsAssigned: myAssetsCount,
         pendingPayroll: null,
         pendingApprovals,

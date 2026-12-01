@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 import { escapeHtml } from "../_shared/html.ts";
 import { authenticateCaller, getEmployeeIdForUser, userCan } from "../_shared/auth.ts";
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2.87.1";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY");
 const APP_URL = Deno.env.get("APP_URL") ?? "https://peoplo.redmonk.in";
@@ -35,6 +36,96 @@ const sendEmail = async (to: string[], subject: string, html: string) => {
 // review_notes - those are ignored).
 interface LeaveStatusNotificationRequest {
   request_id: string;
+}
+
+interface LeaveChangeRow {
+  action: string;
+  reason: string | null;
+  old_start_date: string;
+  old_end_date: string;
+  old_days: number;
+}
+
+interface ChangedLeaveRequest {
+  employee_id: string;
+  leave_type_id: string;
+  start_date: string;
+  end_date: string;
+  days_count: number;
+}
+
+async function sendChangeEmail(
+  supabase: SupabaseClient,
+  leaveRequest: ChangedLeaveRequest,
+  change: LeaveChangeRow,
+  callerUserId: string,
+) {
+  const [{ data: employee }, { data: leaveType }, { data: changer }] = await Promise.all([
+    supabase.from("employees").select("first_name, email, user_id").eq("id", leaveRequest.employee_id).maybeSingle(),
+    supabase.from("leave_types").select("name").eq("id", leaveRequest.leave_type_id).maybeSingle(),
+    supabase.from("employees").select("first_name, last_name").eq("user_id", callerUserId).maybeSingle(),
+  ]);
+  if (!employee) return jsonResponse({ error: "Employee not found" }, 404);
+
+  const cancelled = change.action === "cancelled";
+  const changerName = changer ? `${changer.first_name} ${changer.last_name}` : "HR";
+  const typeName = leaveType?.name || "Leave";
+  const title = cancelled ? "Leave cancelled" : "Leave dates changed";
+  const plain = cancelled
+    ? `${changerName} cancelled your ${typeName} for ${change.old_start_date} to ${change.old_end_date}.`
+    : `${changerName} changed your ${typeName} to ${leaveRequest.start_date} – ${leaveRequest.end_date} (${leaveRequest.days_count} day(s)).`;
+
+  let wantsEmail = true;
+  if (employee.user_id) {
+    const { data: prefs } = await supabase
+      .from("notification_preferences")
+      .select("leave_status_notifications")
+      .eq("user_id", employee.user_id)
+      .maybeSingle();
+    if (prefs) wantsEmail = prefs.leave_status_notifications;
+
+    try {
+      await fetch(`${supabaseUrl}/functions/v1/send-push-notification`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${supabaseServiceKey}` },
+        body: JSON.stringify({ user_ids: [employee.user_id], title, body: plain, url: "/leaves" }),
+      });
+    } catch (pushErr) {
+      console.error("Push notification error:", pushErr);
+    }
+  }
+
+  if (wantsEmail) {
+    const color = cancelled ? "#f44336" : "#2563eb";
+    const rows = cancelled
+      ? `<p style="margin: 0;"><strong>Leave Type:</strong> ${escapeHtml(typeName)}</p>
+         <p style="margin: 10px 0 0;"><strong>Dates:</strong> ${escapeHtml(change.old_start_date)} to ${escapeHtml(change.old_end_date)}</p>
+         <p style="margin: 10px 0 0;"><strong>Days returned to your balance:</strong> ${escapeHtml(String(change.old_days))}</p>`
+      : `<p style="margin: 0;"><strong>Leave Type:</strong> ${escapeHtml(typeName)}</p>
+         <p style="margin: 10px 0 0;"><strong>Was:</strong> ${escapeHtml(change.old_start_date)} to ${escapeHtml(change.old_end_date)} (${escapeHtml(String(change.old_days))} day(s))</p>
+         <p style="margin: 10px 0 0;"><strong>Now:</strong> ${escapeHtml(leaveRequest.start_date)} to ${escapeHtml(leaveRequest.end_date)} (${escapeHtml(String(leaveRequest.days_count))} day(s))</p>`;
+    await sendEmail(
+      [employee.email],
+      `${title} - ${escapeHtml(typeName)}`,
+      `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+          <h2 style="color: #333;">${title}</h2>
+          <p>Hi ${escapeHtml(employee.first_name)},</p>
+          <p>${escapeHtml(changerName)} ${cancelled ? "cancelled your approved leave" : "changed the dates of your approved leave"}.</p>
+          <div style="background-color: #f5f5f5; padding: 20px; border-radius: 8px; margin: 20px 0; border-left: 4px solid ${color};">
+            ${rows}
+            ${change.reason ? `<p style="margin: 10px 0 0;"><strong>Reason:</strong> ${escapeHtml(change.reason)}</p>` : ""}
+          </div>
+          <p>
+            <a href="${APP_URL}/leaves" style="display: inline-block; padding: 12px 24px; background-color: #2563eb; color: white; text-decoration: none; border-radius: 6px; font-weight: bold;">View your leave</a>
+          </p>
+          <p style="color: #999; font-size: 12px; margin-top: 30px;">You can manage your notification preferences in your profile settings.</p>
+          <p style="margin-top: 30px;">Best regards,<br>HR Team</p>
+        </div>
+      `,
+    );
+  }
+  return jsonResponse({ success: true, emailSent: wantsEmail });
 }
 
 serve(async (req) => {
@@ -84,6 +175,25 @@ serve(async (req) => {
     if (!canManageLeaves && !isManagerOfEmployee) {
       console.error("User not authorized to send this notification");
       return jsonResponse({ error: 'Forbidden - You are not authorized to send this notification' }, 403);
+    }
+
+    // A cancellation or date change the caller just made (cancel_leave_request /
+    // change_leave_dates). The database already notified the employee in the app;
+    // this sends the email and push.
+    const { data: latestChange } = await supabase
+      .from("leave_request_changes")
+      .select("action, reason, old_start_date, old_end_date, old_days, changed_by, created_at")
+      .eq("leave_request_id", leaveRequest.id)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const isRecentChangeByCaller =
+      !!latestChange &&
+      latestChange.changed_by === userId &&
+      (latestChange.action === "cancelled" || latestChange.action === "dates_changed") &&
+      Date.now() - Date.parse(latestChange.created_at) < 15 * 60 * 1000;
+    if (isRecentChangeByCaller) {
+      return await sendChangeEmail(supabase, leaveRequest, latestChange, userId);
     }
 
     const status = leaveRequest.status as string;

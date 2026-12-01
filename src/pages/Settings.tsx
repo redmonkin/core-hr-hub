@@ -66,6 +66,7 @@ interface LeaveTypeForm {
   name: string;
   description: string;
   days_per_year: number;
+  carry_forward_max: number;
   is_paid: boolean;
 }
 
@@ -117,6 +118,7 @@ const Settings = () => {
     name: '', 
     description: '', 
     days_per_year: 0, 
+    carry_forward_max: 0,
     is_paid: true 
   });
 
@@ -184,6 +186,7 @@ const Settings = () => {
         name: data.name.trim(),
         description: data.description.trim() || null,
         days_per_year: data.days_per_year,
+        carry_forward_max: data.carry_forward_max,
         is_paid: data.is_paid,
       });
       if (error) throw error;
@@ -191,7 +194,7 @@ const Settings = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['leave-types'] });
       setLeaveDialogOpen(false);
-      setLeaveForm({ name: '', description: '', days_per_year: 0, is_paid: true });
+      setLeaveForm({ name: '', description: '', days_per_year: 0, carry_forward_max: 0, is_paid: true });
       toast({ title: "Leave type created", description: "New leave type has been added." });
     },
     onError: (error: Error) => {
@@ -205,6 +208,7 @@ const Settings = () => {
         name: data.name.trim(),
         description: data.description.trim() || null,
         days_per_year: data.days_per_year,
+        carry_forward_max: data.carry_forward_max,
         is_paid: data.is_paid,
       }).eq('id', id);
       if (error) throw error;
@@ -213,7 +217,7 @@ const Settings = () => {
       queryClient.invalidateQueries({ queryKey: ['leave-types'] });
       setLeaveDialogOpen(false);
       setEditingLeave(null);
-      setLeaveForm({ name: '', description: '', days_per_year: 0, is_paid: true });
+      setLeaveForm({ name: '', description: '', days_per_year: 0, carry_forward_max: 0, is_paid: true });
       toast({ title: "Leave type updated", description: "Leave type has been updated." });
     },
     onError: (error: Error) => {
@@ -267,12 +271,13 @@ const Settings = () => {
     setDeptDialogOpen(true);
   };
 
-  const handleEditLeave = (leave: { id: string; name: string; description: string | null; days_per_year: number; is_paid: boolean | null }) => {
+  const handleEditLeave = (leave: { id: string; name: string; description: string | null; days_per_year: number; carry_forward_max: number; is_paid: boolean | null }) => {
     setEditingLeave({ id: leave.id });
     setLeaveForm({ 
       name: leave.name, 
       description: leave.description || '', 
       days_per_year: leave.days_per_year,
+      carry_forward_max: leave.carry_forward_max,
       is_paid: leave.is_paid ?? true,
     });
     setLeaveDialogOpen(true);
@@ -491,7 +496,7 @@ const Settings = () => {
                   setLeaveDialogOpen(open);
                   if (!open) {
                     setEditingLeave(null);
-                    setLeaveForm({ name: '', description: '', days_per_year: 0, is_paid: true });
+                    setLeaveForm({ name: '', description: '', days_per_year: 0, carry_forward_max: 0, is_paid: true });
                   }
                 }}>
                   <DialogTrigger asChild>
@@ -536,6 +541,21 @@ const Settings = () => {
                           value={leaveForm.days_per_year}
                           onChange={(e) => setLeaveForm(prev => ({ ...prev, days_per_year: parseInt(e.target.value) || 0 }))}
                         />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="carryForwardMax">Carry forward up to (days)</Label>
+                        <Input
+                          id="carryForwardMax"
+                          type="number"
+                          min="0"
+                          max="366"
+                          value={leaveForm.carry_forward_max}
+                          onChange={(e) => setLeaveForm(prev => ({ ...prev, carry_forward_max: Math.max(0, parseInt(e.target.value) || 0) }))}
+                          aria-describedby="carryForwardHelp"
+                        />
+                        <p id="carryForwardHelp" className="text-xs text-muted-foreground">
+                          Unused days that roll over into next year on 1 January. 0 means nothing carries over.
+                        </p>
                       </div>
                       <div className="flex items-center justify-between rounded-lg border border-border p-3">
                         <div>
@@ -584,7 +604,12 @@ const Settings = () => {
                               {leave.is_paid ? "Paid" : "Unpaid"}
                             </Badge>
                           </TableCell>
-                          <TableCell>{leave.days_per_year}</TableCell>
+                          <TableCell>
+                            {leave.days_per_year}
+                            {leave.carry_forward_max > 0 && (
+                              <span className="block text-xs text-muted-foreground">carries {leave.carry_forward_max}</span>
+                            )}
+                          </TableCell>
                           <TableCell className="hidden sm:table-cell">
                             <Badge variant="outline" className={toneClass(leave.is_paid ? "success" : "neutral")}>
                               {leave.is_paid ? "Paid" : "Unpaid"}

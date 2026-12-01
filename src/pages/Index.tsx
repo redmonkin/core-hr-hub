@@ -158,9 +158,11 @@ const Index = () => {
                 variant="primary"
               />
               {(() => {
+                const label = stats?.todayLabel;
                 const statusConfig = {
-                  leave: { title: "You're on leave", value: "On leave", variant: "warning" as const },
-                  holiday: { title: "Today's a holiday", value: "Holiday", variant: "default" as const },
+                  leave: { title: "You're on leave", value: label || "On leave", variant: "warning" as const },
+                  holiday: { title: "Today's a holiday", value: label || "Holiday", variant: "default" as const },
+                  event: { title: "Today", value: label || "Company event", variant: "default" as const },
                   day_off: { title: "Status today", value: "Day off", variant: "default" as const },
                   working: { title: "Status today", value: "Working", variant: "success" as const },
                 };
@@ -205,9 +207,10 @@ const Index = () => {
 
         {/* Main Content Grid */}
         <div className="grid gap-6 lg:grid-cols-3">
-          {/* Activity Feed */}
-          <div className="lg:col-span-2">
+          {/* Activity feed, with the team calendar under it at the same width */}
+          <div className="min-w-0 space-y-6 lg:col-span-2">
             <RecentActivity />
+            <TeamLeaveCalendar />
           </div>
 
           {/* Sidebar */}
@@ -215,8 +218,6 @@ const Index = () => {
             <UpcomingHolidays />
             <UpcomingCelebrations />
             <PendingApprovalsWidget />
-            <TeamLeaveCalendar />
-            
           </div>
         </div>
       </div>

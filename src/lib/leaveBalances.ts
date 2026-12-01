@@ -5,6 +5,10 @@ export interface LeaveBalanceCell {
   /** False when the employee isn't eligible for this leave type */
   eligible: boolean;
   /** Days allowed per year; 0 means uncapped (e.g. unpaid leave) */
+  allowance: number;
+  /** Days carried in from last year */
+  carried: number;
+  /** allowance + carried */
   total: number;
   used: number;
   pending: number;
@@ -23,6 +27,8 @@ export interface LeaveBalanceType {
   id: string;
   name: string;
   daysPerYear: number;
+  /** Most days that roll over into next year (0: none) */
+  carryForwardMax: number;
 }
 
 /** Share of the allowance used, 0..1 (0 for uncapped types). */
@@ -43,7 +49,9 @@ export function buildLeaveBalanceRecords(input: {
   employees: { id: string; employee_code: string; first_name: string; last_name: string; department: string }[];
   requests: { employee_id: string; leave_type_id: string; days_count: number; status: string }[];
   eligibility: { employee_id: string; leave_type_id: string }[];
+  carryForwards?: { employee_id: string; leave_type_id: string; days: number }[];
 }): LeaveBalanceRecord[] {
+  const carried = new Map((input.carryForwards ?? []).map((c) => [`${c.employee_id}:${c.leave_type_id}`, c.days]));
   // Eligibility only applies once it has been set up for someone; until then
   // everyone counts as eligible for every type.
   const useEligibility = input.eligibility.length > 0;
@@ -65,10 +73,14 @@ export function buildLeaveBalanceRecords(input: {
     balances: input.leaveTypes.map((lt) => {
       const key = `${emp.id}:${lt.id}`;
       const { used, pending } = days.get(key) ?? { used: 0, pending: 0 };
-      const total = lt.days_per_year;
+      const allowance = lt.days_per_year;
+      const carriedIn = carried.get(key) ?? 0;
+      const total = allowance + carriedIn;
       return {
         leaveTypeId: lt.id,
-        eligible: !useEligibility || eligible.has(key),
+        eligible: !useEligibility || eligible.has(key) || carriedIn > 0,
+        allowance,
+        carried: carriedIn,
         total,
         used,
         pending,
@@ -76,4 +88,77 @@ export function buildLeaveBalanceRecords(input: {
       };
     }),
   }));
+}
+
+// ---------------------------------------------------------------------------
+// One employee's balances (from the leave_balance database function)
+// ---------------------------------------------------------------------------
+
+export interface EmployeeLeaveBalance {
+  leaveTypeId: string;
+  name: string;
+  isPaid: boolean;
+  allowance: number;
+  carried: number;
+  used: number;
+  pending: number;
+  /** allowance + carried */
+  total: number;
+  /** Still free to request: total - used - pending (0 or more) */
+  available: number;
+  /** No yearly limit (unpaid leave with no allowance) */
+  unlimited: boolean;
+}
+
+export function toEmployeeLeaveBalance(row: {
+  leave_type_id: string;
+  leave_type_name: string;
+  is_paid: boolean;
+  allowance: number;
+  carried: number;
+  used: number;
+  pending: number;
+}): EmployeeLeaveBalance {
+  const total = row.allowance + row.carried;
+  const unlimited = !row.is_paid && total <= 0;
+  return {
+    leaveTypeId: row.leave_type_id,
+    name: row.leave_type_name,
+    isPaid: row.is_paid,
+    allowance: row.allowance,
+    carried: row.carried,
+    used: row.used,
+    pending: row.pending,
+    total,
+    available: unlimited ? 0 : Math.max(total - row.used - row.pending, 0),
+    unlimited,
+  };
+}
+
+/** Paid leave types the person still has days of, most days first. */
+export function paidLeaveLeft(balances: EmployeeLeaveBalance[]): EmployeeLeaveBalance[] {
+  return balances.filter((b) => b.isPaid && b.available > 0).sort((a, b) => b.available - a.available);
+}
+
+/**
+ * Working days in a leave: Monday to Friday, not on a company holiday (holidays
+ * can span several days). The database counts the same way and has the final say.
+ */
+export function countLeaveDays(
+  start: Date,
+  end: Date,
+  holidays: { event_date: string; end_date?: string | null }[],
+): number {
+  if (end < start) return 0;
+  const key = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  let n = 0;
+  for (let d = new Date(start.getFullYear(), start.getMonth(), start.getDate()); d <= end; d.setDate(d.getDate() + 1)) {
+    const day = d.getDay();
+    if (day === 0 || day === 6) continue;
+    const k = key(d);
+    if (holidays.some((h) => k >= h.event_date && k <= (h.end_date || h.event_date))) continue;
+    n++;
+  }
+  return n;
 }

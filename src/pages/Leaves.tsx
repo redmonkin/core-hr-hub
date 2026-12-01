@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { LeaveRequestCard, LeaveRequest } from "@/components/leaves/LeaveRequestCard";
+import { LeaveChangeDialog, type LeaveChangeMode } from "@/components/leaves/LeaveChangeDialog";
+import { useLatestLeaveChanges } from "@/hooks/useLeaveChanges";
 import { LeaveRequestForm } from "@/components/profile/LeaveRequestForm";
 import { LeaveCalendarView } from "@/components/leaves/LeaveCalendarView";
 import { Button } from "@/components/ui/button";
@@ -46,9 +48,11 @@ const Leaves = () => {
   const [selectedRequest, setSelectedRequest] = useState<LeaveRequest | null>(null);
   const [reviewNotes, setReviewNotes] = useState("");
   const [actionType, setActionType] = useState<"approve" | "reject" | null>(null);
+  // Withdraw / cancel / change dates
+  const [changing, setChanging] = useState<{ request: LeaveRequest; mode: LeaveChangeMode } | null>(null);
 
   // Processed tab filters
-  const [processedStatusFilter, setProcessedStatusFilter] = useState<"all" | "approved" | "rejected">("all");
+  const [processedStatusFilter, setProcessedStatusFilter] = useState<"all" | "approved" | "rejected" | "cancelled">("all");
   const [processedTypeFilter, setProcessedTypeFilter] = useState<string>("all");
   const [processedMonthFilter, setProcessedMonthFilter] = useState<string>("all");
   const [processedYearFilter, setProcessedYearFilter] = useState<string>("all");
@@ -259,6 +263,10 @@ const Leaves = () => {
   };
   const pendingRequests = requests.filter(r => r.status === "pending");
   const allProcessedRequests = requests.filter(r => r.status !== "pending");
+  const openChange = (mode: LeaveChangeMode) => (id: string) => {
+    const request = requests.find(r => r.id === id);
+    if (request) setChanging({ request, mode });
+  };
 
   // Get unique leave types for filter
   const uniqueLeaveTypes = [...new Set(allProcessedRequests.map(r => r.type))];
@@ -323,6 +331,9 @@ const Leaves = () => {
   const processedPagination = usePagination(processedSorting.sortedItems, {
     initialPageSize: 10
   });
+  const { data: latestChanges } = useLatestLeaveChanges(
+    processedPagination.paginatedItems.filter(r => r.status === "approved" || r.status === "cancelled").map(r => r.id)
+  );
   const leaveStats = [{
     label: "Pending",
     value: stats?.pending || 0,
@@ -506,6 +517,7 @@ const Leaves = () => {
                       request={request} 
                       onApprove={canApproveThisRequest ? handleApprove : undefined} 
                       onReject={canApproveThisRequest ? handleReject : undefined} 
+                      onWithdraw={isOwnRequest ? openChange("withdraw") : undefined}
                     />
                   );
                 })}
@@ -547,7 +559,7 @@ const Leaves = () => {
                           </SelectItem>)}
                       </SelectContent>
                     </Select>
-                    <Select value={processedStatusFilter} onValueChange={v => setProcessedStatusFilter(v as "all" | "approved" | "rejected")}>
+                    <Select value={processedStatusFilter} onValueChange={v => setProcessedStatusFilter(v as "all" | "approved" | "rejected" | "cancelled")}>
                       <SelectTrigger className="sm:w-[130px]" aria-label="Filter by status">
                         <SelectValue placeholder="Status" />
                       </SelectTrigger>
@@ -555,6 +567,7 @@ const Leaves = () => {
                         <SelectItem value="all">All statuses</SelectItem>
                         <SelectItem value="approved">Approved</SelectItem>
                         <SelectItem value="rejected">Rejected</SelectItem>
+                        <SelectItem value="cancelled">Cancelled</SelectItem>
                       </SelectContent>
                     </Select>
                     <Select value={processedTypeFilter} onValueChange={setProcessedTypeFilter}>
@@ -586,7 +599,19 @@ const Leaves = () => {
                       <p className="text-muted-foreground">Try adjusting your filters</p>
                     </CardContent>
                   </Card> : <>
-                    {processedPagination.paginatedItems.map(request => <LeaveRequestCard key={request.id} request={request} />)}
+                    {processedPagination.paginatedItems.map(request => {
+                      // Managers (their reports) and HR adjust approved leave, never their own
+                      const canChange = canApproveLeaves && request.employeeId !== myEmployeeId;
+                      return (
+                        <LeaveRequestCard
+                          key={request.id}
+                          request={request}
+                          change={latestChanges?.get(request.id)}
+                          onCancelLeave={canChange ? openChange("cancel") : undefined}
+                          onChangeDates={canChange ? openChange("change") : undefined}
+                        />
+                      );
+                    })}
                     {renderPaginationControls(processedPagination)}
                   </>}
               </>}
@@ -596,6 +621,8 @@ const Leaves = () => {
             <LeaveCalendarView />
           </TabsContent>
         </Tabs>
+
+        <LeaveChangeDialog request={changing?.request ?? null} mode={changing?.mode ?? null} onClose={() => setChanging(null)} />
 
         {/* Approval Confirmation Dialog */}
         <Dialog open={!!selectedRequest && !!actionType} onOpenChange={open => {

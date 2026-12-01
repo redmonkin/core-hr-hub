@@ -1079,8 +1079,93 @@ export type Database = {
           },
         ]
       }
+      leave_carry_forwards: {
+        Row: {
+          adjust_reason: string | null
+          adjusted_at: string | null
+          adjusted_by: string | null
+          computed_days: number | null
+          created_at: string
+          days: number
+          employee_id: string
+          id: string
+          leave_type_id: string
+          year: number
+        }
+        Insert: {
+          adjust_reason?: string | null
+          adjusted_at?: string | null
+          adjusted_by?: string | null
+          computed_days?: number | null
+          created_at?: string
+          days: number
+          employee_id: string
+          id?: string
+          leave_type_id: string
+          year: number
+        }
+        Update: {
+          adjust_reason?: string | null
+          adjusted_at?: string | null
+          adjusted_by?: string | null
+          computed_days?: number | null
+          created_at?: string
+          days?: number
+          employee_id?: string
+          id?: string
+          leave_type_id?: string
+          year?: number
+        }
+        Relationships: []
+      }
+      leave_request_changes: {
+        Row: {
+          action: string
+          changed_by: string | null
+          created_at: string
+          id: string
+          leave_request_id: string
+          new_days: number | null
+          new_end_date: string | null
+          new_start_date: string | null
+          old_days: number
+          old_end_date: string
+          old_start_date: string
+          reason: string | null
+        }
+        Insert: {
+          action: string
+          changed_by?: string | null
+          created_at?: string
+          id?: string
+          leave_request_id: string
+          new_days?: number | null
+          new_end_date?: string | null
+          new_start_date?: string | null
+          old_days: number
+          old_end_date: string
+          old_start_date: string
+          reason?: string | null
+        }
+        Update: {
+          action?: string
+          changed_by?: string | null
+          created_at?: string
+          id?: string
+          leave_request_id?: string
+          new_days?: number | null
+          new_end_date?: string | null
+          new_start_date?: string | null
+          old_days?: number
+          old_end_date?: string
+          old_start_date?: string
+          reason?: string | null
+        }
+        Relationships: []
+      }
       leave_types: {
         Row: {
+          carry_forward_max: number
           created_at: string
           days_per_year: number
           description: string | null
@@ -1089,6 +1174,7 @@ export type Database = {
           name: string
         }
         Insert: {
+          carry_forward_max?: number
           created_at?: string
           days_per_year?: number
           description?: string | null
@@ -1097,6 +1183,7 @@ export type Database = {
           name: string
         }
         Update: {
+          carry_forward_max?: number
           created_at?: string
           days_per_year?: number
           description?: string | null
@@ -2125,6 +2212,57 @@ export type Database = {
       }
       complete_employee_exit: { Args: { _exit_id: string }; Returns: undefined }
       get_my_employee_id: { Args: never; Returns: string }
+      cancel_leave_request: {
+        Args: { _reason: string; _request_id: string }
+        Returns: undefined
+      }
+      change_leave_dates: {
+        Args: { _end: string; _reason: string; _request_id: string; _start: string }
+        Returns: number
+      }
+      company_leave_calendar: {
+        Args: { _from: string; _to: string }
+        Returns: {
+          avatar_url: string | null
+          days_count: number
+          department: string | null
+          employee_id: string
+          employee_name: string
+          end_date: string
+          leave_request_id: string
+          leave_type: string
+          start_date: string
+        }[]
+      }
+      leave_balance: {
+        Args: { _employee_id: string; _year: number }
+        Returns: {
+          allowance: number
+          carried: number
+          is_paid: boolean
+          leave_type_id: string
+          leave_type_name: string
+          pending: number
+          used: number
+        }[]
+      }
+      leave_working_days: { Args: { _end: string; _start: string }; Returns: number }
+      set_leave_carry_forward: {
+        Args: { _days: number; _employee_id: string; _leave_type_id: string; _reason: string; _year: number }
+        Returns: undefined
+      }
+      upcoming_celebrations: {
+        Args: { _from: string; _to: string }
+        Returns: {
+          avatar_url: string | null
+          celebration_date: string
+          employee_id: string
+          employee_name: string
+          kind: string
+          years: number | null
+        }[]
+      }
+      withdraw_leave_request: { Args: { _request_id: string }; Returns: undefined }
       get_my_permissions: { Args: never; Returns: Json }
       has_any_module_access: { Args: never; Returns: boolean }
       is_active_member: { Args: never; Returns: boolean }

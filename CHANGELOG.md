@@ -6,6 +6,23 @@ When you update a self-hosted copy, read the **Upgrade notes** of every version 
 
 ## [Unreleased]
 
+### Leave: carry forward, changes after approval, and the calendar for everyone
+
+- **Carry forward**: each leave type has a "Carry forward up to" setting (Annual Leave: 5 days). On 1 January, unused days up to that limit roll into the new year and last the whole year. Balances show "includes 5 carried from 2026". HR can adjust anyone's carried days, with a reason, from the leave balance report.
+- **Withdraw a pending request**: employees can withdraw their own request before it's decided, from Leaves or their profile. Their manager is told.
+- **Cancel or change approved leave**: the person's manager or HR can cancel an approved leave (past ones too) or change its dates, with a reason the employee sees. The days go back to the balance or are counted again, and the employee is notified in the app and by email. Nobody can do this on their own leave.
+- **Balances are enforced**: requests waiting for approval now count against the balance, and the database counts the days (weekends and holidays excluded, multi-day holidays included) and refuses paid leave beyond what's left. Balances follow the year the leave starts in, so leave requested for January uses next year's allowance.
+- **Unpaid leave warning**: choosing Unpaid Leave while paid leave is left shows what's still available, with a one-tap switch.
+- **Dashboard for everyone**: Who's out today, Upcoming celebrations and the Team calendar now show the whole company to every employee (birthdays show the day, never the year). The team calendar moved under Recent activity.
+- **Status today**: shows the leave type, holiday or company event name (e.g. "Team offsite"), and uses your local date instead of UTC, so it no longer shows yesterday's status before 5:30 am IST.
+- **Weekly calendar email**: goes out on Monday at 09:00 IST and covers the following week (Monday to Sunday) instead of the current one. It now lists who's on leave and birthdays and work anniversaries as well as holidays and events.
+
+### Upgrade notes (leave)
+
+- Apply `20261201100000_leave_carry_forward_and_changes.sql`. The first carry forward is into the year after you apply it, so earlier years aren't carried.
+- Deploy the `leave-status-notification` and `event-notification` functions.
+- Scheduled jobs ([Part 6](docs/self-hosting.md#part-6-scheduled-jobs)): move `weekly-event-notifications` to `30 3 * * 1`, and add the daily `leave-carry-forward` job.
+
 ### Security and dependencies
 
 - Updated the app's libraries (Radix UI, Supabase client, React Query, React Router, jsPDF and others) and their sub-dependencies. This fixes a critical jsPDF issue in PDF generation and known issues in DOMPurify, PostCSS and React Router.

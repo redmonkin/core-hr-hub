@@ -191,9 +191,9 @@ const CompanyCalendar = () => {
             <p className="text-muted-foreground">View holidays and company events</p>
           </div>
           {canManageEvents && <div className="flex gap-2">
-              <Button variant="outline" className="flex-1 sm:flex-none" onClick={sendNotifications} disabled={isSendingNotifications}>
+              <Button variant="outline" className="flex-1 sm:flex-none" onClick={sendNotifications} disabled={isSendingNotifications} title="Emails everyone next week's holidays, events, leave and celebrations (sent automatically on Mondays)">
                 <Mail className="mr-2 h-4 w-4" />
-                {isSendingNotifications ? "Sending..." : "Send notifications"}
+                {isSendingNotifications ? "Sending..." : "Email next week"}
               </Button>
               <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
                 <DialogTrigger asChild>
