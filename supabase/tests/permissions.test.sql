@@ -1006,6 +1006,10 @@ SELECT tests.fails('people without an employee record or access cannot see the l
   $$SELECT * FROM company_leave_calendar('2026-11-01', '2026-11-30')$$, 'Not available');
 SELECT tests.fails('logged-out users cannot see the leave calendar', 'anon',
   $$SELECT * FROM company_leave_calendar('2026-11-01', '2026-11-30')$$, 'permission denied');
+SELECT tests.fails('logged-out users cannot count leave days (holiday lookup)', 'anon',
+  $$SELECT leave_working_days('2026-12-21', '2026-12-27')$$, 'permission denied');
+SELECT tests.rows('signed-in users can count leave days', 'bob',
+  $$SELECT 1 WHERE leave_working_days('2026-12-21', '2026-12-27') = 4$$, 1);
 SELECT tests.rows('everyone sees birthdays (Feb 29 falls on Feb 28) and anniversaries', 'bob',
   $$SELECT * FROM upcoming_celebrations('2027-01-01', '2027-03-01')
     WHERE employee_name = 'Alice A'
