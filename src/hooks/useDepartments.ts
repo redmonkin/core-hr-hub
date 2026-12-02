@@ -14,7 +14,7 @@ export interface Department {
 
 export function useDepartments() {
   return useQuery({
-    queryKey: ["departments"],
+    queryKey: ["departments", "with-counts"],
     queryFn: async () => {
       const { data: departments, error } = await supabase
         .from("departments")
@@ -26,10 +26,11 @@ export function useDepartments() {
 
       if (error) throw error;
 
-      // Get employee counts per department
+      // Count the people in each department now: active and joining, not leavers
       const { data: employees } = await supabase
         .from("employees")
         .select("department_id")
+        .in("status", ["active", "onboarding"])
         .not("department_id", "is", null);
 
       const countMap = new Map<string, number>();

@@ -223,7 +223,7 @@ export function EmployeeEditDialog({ employee, open, onOpenChange }: EmployeeEdi
 
   // Fetch departments
   const { data: departments = [] } = useQuery({
-    queryKey: ["departments"],
+    queryKey: ["departments", "with-head"],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("departments")

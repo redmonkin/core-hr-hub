@@ -82,7 +82,7 @@ export function TeamAnalytics({ isManager, managerId }: TeamAnalyticsProps) {
 
   // Fetch all departments
   const { data: departments } = useQuery({
-    queryKey: ["departments"],
+    queryKey: ["departments", "names"],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("departments")

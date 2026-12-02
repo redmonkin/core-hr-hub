@@ -144,7 +144,7 @@ export function useEmployeeStats() {
 
 export function useDepartments() {
   return useQuery({
-    queryKey: ["departments"],
+    queryKey: ["departments", "options"],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("departments")
