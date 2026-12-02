@@ -49,6 +49,8 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { toast } from "sonner";
 import { useCompanyBranding } from "@/hooks/useCompanyBranding";
+import { ExcelExportButton } from "./ExcelExportButton";
+import type { SheetSpec } from "@/lib/xlsx";
 import { drawPdfHeader, drawPdfFooter, fetchImageAsDataUrl, formatCurrencyForPdf, PDF_TABLE_HEAD_STYLE } from "@/lib/pdfTheme";
 
 const currentYear = new Date().getFullYear();
@@ -239,6 +241,110 @@ export function EmployeeReport() {
 
   const monthLabel = (m: number) =>
     format(new Date(year, m - 1, 1), "MMMM");
+
+  const excelSheets = (): SheetSpec[] => {
+    if (!selectedEmployee) return [];
+    const who = `${selectedEmployee.name} (${selectedEmployee.employee_code})`;
+    const time = (ts: string | null) => (ts ? format(new Date(ts), "h:mm a") : "");
+    const sheets: SheetSpec[] = [];
+    if (leaveData?.balances?.length) {
+      sheets.push({
+        name: "Leave balance",
+        title: `${who}: leave balance, ${year}`,
+        columns: [
+          { header: "Leave type" },
+          { header: "Days allowed", format: "decimal" },
+          { header: "Used", format: "decimal" },
+          { header: "Left", format: "decimal" },
+        ],
+        rows: leaveData.balances.map((b) => [b.type_name, b.total, b.used, b.remaining]),
+        chart: { type: "stacked-column", title: `Leave used and left, ${year}`, categoryColumn: 0, seriesColumns: [2, 3], colors: ["0369A1", "CBD5E1"] },
+      });
+    }
+    if (leaveData?.requests?.length) {
+      sheets.push({
+        name: "Leave requests",
+        title: `${who}: leave requests, ${year}`,
+        columns: [
+          { header: "Leave type" },
+          { header: "From", format: "date" },
+          { header: "To", format: "date" },
+          { header: "Days", format: "decimal" },
+          { header: "Status" },
+          { header: "Reason" },
+        ],
+        rows: leaveData.requests.map((r) => [r.type_name, r.start_date, r.end_date, Number(r.days_count), r.status, r.reason ?? ""]),
+      });
+    }
+    if (attendanceData?.records?.length) {
+      sheets.push({
+        name: "Attendance",
+        title: `${who}: attendance, ${year}`,
+        note: `${attendanceData.totalDays} days logged · ${attendanceData.presentDays} present · ${attendanceData.lateDays} late · ${attendanceData.wfoDays} office · ${attendanceData.wfhDays} home`,
+        columns: [
+          { header: "Date", format: "date" },
+          { header: "Clock in" },
+          { header: "Clock out" },
+          { header: "Hours", format: "decimal" },
+          { header: "Status" },
+          { header: "Work mode" },
+        ],
+        rows: attendanceData.records.map((r) => [
+          r.date,
+          time(r.clock_in),
+          time(r.clock_out),
+          r.total_hours != null ? Math.round(Number(r.total_hours) * 100) / 100 : null,
+          r.status ?? "",
+          r.work_mode ?? "",
+        ]),
+        totals: ["Total", null, null, Math.round(attendanceData.totalHours * 100) / 100, null, null],
+      });
+    }
+    if (payrollData?.records?.length) {
+      sheets.push({
+        name: "Payroll",
+        title: `${who}: payroll, ${year}`,
+        columns: [
+          { header: "Month" },
+          { header: "Basic", format: "inr" },
+          { header: "Allowances", format: "inr" },
+          { header: "Deductions", format: "inr" },
+          { header: "Net", format: "inr" },
+          { header: "Status" },
+        ],
+        rows: payrollData.records.map((r) => [
+          monthLabel(r.month),
+          Number(r.basic_salary),
+          Number(r.total_allowances || 0),
+          Number(r.total_deductions || 0),
+          Number(r.net_salary),
+          r.status,
+        ]),
+        totals: ["Total", null, null, null, payrollData.totalNet, null],
+      });
+    }
+    if (assetData?.all?.length) {
+      sheets.push({
+        name: "Assets",
+        title: `${who}: assets`,
+        columns: [
+          { header: "Asset" },
+          { header: "Code" },
+          { header: "Category" },
+          { header: "Assigned", format: "date" },
+          { header: "Returned", format: "date" },
+        ],
+        rows: assetData.all.map((a) => [
+          a.asset?.name ?? "",
+          a.asset?.asset_code ?? "",
+          a.asset?.category ?? "",
+          a.assigned_date ?? null,
+          a.returned_date ?? "Still with them",
+        ]),
+      });
+    }
+    return sheets;
+  };
 
   const exportPdf = async () => {
     if (!selectedEmployee) return;
@@ -446,6 +552,11 @@ export function EmployeeReport() {
               <Download className="mr-2 h-4 w-4" />
               Export PDF
             </Button>
+            <ExcelExportButton
+              fileName={`peoplo-employee-${selectedEmployee?.employee_code ?? "report"}-${year}`}
+              build={excelSheets}
+              disabled={!selectedEmployee}
+            />
           </div>
         </CardContent>
       </Card>

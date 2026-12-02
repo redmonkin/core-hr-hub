@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { toast } from "sonner";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,7 @@ import {
   Line,
   Legend,
 } from "recharts";
-import { Download, FileText, Users, Calendar, CreditCard, TrendingUp, TrendingDown, UserPlus, UserMinus, Loader2, ShieldAlert, User } from "lucide-react";
+import { Download, FileSpreadsheet, FileText, Users, Calendar, CreditCard, TrendingUp, TrendingDown, UserPlus, UserMinus, Loader2, ShieldAlert, User } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PayrollSummaryReport } from "@/components/reports/PayrollSummaryReport";
 import { LeaveBalanceReport } from "@/components/reports/LeaveBalanceReport";
@@ -34,6 +35,7 @@ import { EmployeeReport } from "@/components/reports/EmployeeReport";
 import { Skeleton } from "@/components/ui/skeleton";
 import { usePermissions } from "@/hooks/usePermissions";
 import { AppModule, canAccessReports } from "@/lib/permissions";
+import type { ChartExportData, ChartExportKey } from "@/lib/reportWorkbooks";
 import {
   useEmployeeGrowthData,
   useDepartmentDistribution,
@@ -84,6 +86,59 @@ const Reports = () => {
   const { data: leaveStats, isLoading: isLoadingLeave } = useLeaveStatistics(year);
   const { data: payrollTrendData, isLoading: isLoadingPayroll } = usePayrollTrend(year);
   const { data: headcountData, isLoading: isLoadingHeadcount } = useHeadcountSummary(year);
+  const [exporting, setExporting] = useState<ChartExportKey | "year" | null>(null);
+
+  // Charts this person can see, in page order
+  const exportableCharts: ChartExportKey[] = (["headcount", "growth", "departments", "leave", "payroll"] as const).filter((key) =>
+    key === "leave" ? can("leaves") : key === "payroll" ? can("payroll") : can("employees"),
+  );
+
+  /** Excel workbook: per chart, its chart data (with a native chart) and the full data behind it. */
+  const exportCharts = async (keys: ChartExportKey[], which: ChartExportKey | "year") => {
+    setExporting(which);
+    try {
+      const [{ chartExportSheets }, { downloadWorkbook }] = await Promise.all([
+        import("@/lib/reportWorkbooks"),
+        import("@/lib/xlsx"),
+      ]);
+      const data: ChartExportData = {
+        headcount: headcountData,
+        growth: employeeGrowthData,
+        departments: departmentData,
+        leave: leaveStats,
+        payroll: payrollTrendData,
+      };
+      const sheets = (await Promise.all(keys.map((key) => chartExportSheets(key, year, data)))).flat();
+      if (sheets.length === 0) {
+        toast.info("Nothing to export yet", { description: "Wait for the charts to load and try again." });
+        return;
+      }
+      downloadWorkbook(which === "year" ? `peoplo-reports-${year}` : `peoplo-${which}-${year}`, sheets);
+    } catch (error) {
+      toast.error("Couldn't create the Excel file", { description: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const excelButton = (key: ChartExportKey, label: string) => (
+    <Button
+      variant="outline"
+      size="sm"
+      className="h-9 shrink-0"
+      onClick={() => exportCharts([key], key)}
+      disabled={exporting !== null}
+      aria-label={`Download ${label} as Excel`}
+      title={`Download ${label} as Excel (chart and full data)`}
+    >
+      {exporting === key ? (
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+      ) : (
+        <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
+      )}
+      <span className="ml-2 hidden sm:inline">Excel</span>
+    </Button>
+  );
 
   // Show loading while checking role
   if (roleLoading) {
@@ -134,7 +189,22 @@ const Reports = () => {
           </TabsList>
 
           <TabsContent value="overview" className="space-y-6">
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              {exportableCharts.length > 0 && (
+                <Button
+                  variant="outline"
+                  onClick={() => exportCharts(exportableCharts, "year")}
+                  disabled={exporting !== null}
+                  title="One Excel workbook with every chart below: chart data and full data for each"
+                >
+                  {exporting === "year" ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="mr-2 h-4 w-4" aria-hidden="true" />
+                  )}
+                  Download {selectedYear} (Excel)
+                </Button>
+              )}
               <Select value={selectedYear} onValueChange={setSelectedYear}>
                 <SelectTrigger className="w-[140px]" aria-label="Year">
                   <SelectValue placeholder="Year" />
@@ -176,12 +246,15 @@ const Reports = () => {
         {/* Headcount Summary Widget */}
         {can("employees") && (
         <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Users className="h-5 w-5" />
-              Headcount summary
-            </CardTitle>
-            <CardDescription>New hires, terminations, and net change for {selectedYear}</CardDescription>
+          <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+            <div className="min-w-0 space-y-1.5">
+              <CardTitle className="flex items-center gap-2">
+                <Users className="h-5 w-5" />
+                Headcount summary
+              </CardTitle>
+              <CardDescription>New hires, terminations, and net change for {selectedYear}</CardDescription>
+            </div>
+            {excelButton("headcount", "headcount summary")}
           </CardHeader>
           <CardContent>
             {isLoadingHeadcount ? (
@@ -278,9 +351,12 @@ const Reports = () => {
           {/* Employee Growth */}
           {can("employees") && (
           <Card>
-            <CardHeader>
-              <CardTitle>Employee growth</CardTitle>
-              <CardDescription>Active employees at the end of each month in {selectedYear}</CardDescription>
+            <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+              <div className="min-w-0 space-y-1.5">
+                <CardTitle>Employee growth</CardTitle>
+                <CardDescription>Active employees at the end of each month in {selectedYear}</CardDescription>
+              </div>
+              {excelButton("growth", "employee growth")}
             </CardHeader>
             <CardContent>
               <div className="h-[300px]" role="img" aria-label={`Active headcount by month in ${selectedYear}`}>
@@ -316,9 +392,12 @@ const Reports = () => {
           {/* Department Distribution */}
           {can("employees") && (
           <Card>
-            <CardHeader>
-              <CardTitle>Department distribution</CardTitle>
-              <CardDescription>Active employees by department</CardDescription>
+            <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+              <div className="min-w-0 space-y-1.5">
+                <CardTitle>Department distribution</CardTitle>
+                <CardDescription>Active employees by department</CardDescription>
+              </div>
+              {excelButton("departments", "department distribution")}
             </CardHeader>
             <CardContent>
               <div
@@ -376,9 +455,12 @@ const Reports = () => {
           {/* Leave Statistics */}
           {can("leaves") && (
           <Card>
-            <CardHeader>
-              <CardTitle>Leave statistics</CardTitle>
-              <CardDescription>Approved leave days by month and type for {selectedYear}</CardDescription>
+            <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+              <div className="min-w-0 space-y-1.5">
+                <CardTitle>Leave statistics</CardTitle>
+                <CardDescription>Approved leave days by month and type for {selectedYear}</CardDescription>
+              </div>
+              {excelButton("leave", "leave statistics")}
             </CardHeader>
             <CardContent>
               <div className="h-[300px]" role="img" aria-label={`Approved leave days by month and leave type in ${selectedYear}`}>
@@ -419,9 +501,12 @@ const Reports = () => {
           {/* Payroll Trend */}
           {can("payroll") && (
           <Card>
-            <CardHeader>
-              <CardTitle>Payroll trend</CardTitle>
-              <CardDescription>Monthly net payroll for {selectedYear}</CardDescription>
+            <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+              <div className="min-w-0 space-y-1.5">
+                <CardTitle>Payroll trend</CardTitle>
+                <CardDescription>Monthly net payroll for {selectedYear}</CardDescription>
+              </div>
+              {excelButton("payroll", "payroll trend")}
             </CardHeader>
             <CardContent>
               <div

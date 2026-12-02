@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { format, startOfMonth, endOfMonth, startOfYear, endOfYear, parseISO, endOfDay } from "date-fns";
+import { format, startOfMonth, endOfMonth, startOfYear, endOfYear, parseISO } from "date-fns";
+import { joinedBetween, leftBetween, wasEmployedAt, type HeadcountEmployee } from "@/lib/headcount";
 
 const CHART_COLORS = [
   "hsl(var(--chart-1))",
@@ -11,37 +12,7 @@ const CHART_COLORS = [
   "hsl(var(--primary))",
 ];
 
-type EmployeeRow = { id: string; hire_date: string; status: string; updated_at: string; exit_date: string | null };
-
-/** The day someone left: their last working day (older records fall back to when they were offboarded). */
-function leftOn(emp: EmployeeRow): Date {
-  return emp.exit_date ? endOfDay(parseISO(emp.exit_date)) : new Date(emp.updated_at);
-}
-
-/**
- * Headcount everywhere on the Reports page means "active employees":
- * someone counts at a given date if they had joined by then and are still active,
- * or left after that date. Onboarding (not yet joined) employees are not counted, so the summary, growth chart and department split agree.
- */
-function wasEmployedAt(emp: EmployeeRow, date: Date) {
-  if (parseISO(emp.hire_date) > date) return false;
-  if (emp.status === "active") return true;
-  if (emp.status === "offboarded") return leftOn(emp) > date;
-  return false;
-}
-
-/** Joined (hire date reached) within [start, end], capped at today so future joiners aren't counted yet. */
-function joinedBetween(emp: EmployeeRow, start: Date, end: Date) {
-  const hire = parseISO(emp.hire_date);
-  const cap = end < new Date() ? end : new Date();
-  return hire >= start && hire <= cap;
-}
-
-function leftBetween(emp: EmployeeRow, start: Date, end: Date) {
-  if (emp.status !== "offboarded") return false;
-  const left = leftOn(emp);
-  return left >= start && left <= end;
-}
+type EmployeeRow = HeadcountEmployee;
 
 export function useEmployeeGrowthData(year: number) {
   return useQuery({

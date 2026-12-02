@@ -22,6 +22,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Download, FileText, Loader2 } from "lucide-react";
 import { usePayrollSummary } from "@/hooks/usePayrollSummary";
 import { useCompanyBranding } from "@/hooks/useCompanyBranding";
+import { ExcelExportButton } from "./ExcelExportButton";
+import type { SheetSpec } from "@/lib/xlsx";
 import { drawPdfHeader, drawPdfFooter, fetchImageAsDataUrl, formatCurrencyForPdf, PDF_TABLE_HEAD_STYLE, PDF_COLORS } from "@/lib/pdfTheme";
 import { statusBadgeClass, formatStatus } from "@/lib/statusStyles";
 import jsPDF from "jspdf";
@@ -73,6 +75,55 @@ export function PayrollSummaryReport() {
     parseInt(selectedYear)
   );
   const { data: branding } = useCompanyBranding();
+
+  const excelSheets = (): SheetSpec[] => {
+    if (!summary) return [];
+    const byDepartment = new Map<string, { people: number; basic: number; allowances: number; deductions: number; net: number }>();
+    for (const r of summary.records) {
+      const d = byDepartment.get(r.department) ?? { people: 0, basic: 0, allowances: 0, deductions: 0, net: 0 };
+      d.people += 1;
+      d.basic += r.basicSalary;
+      d.allowances += r.allowances;
+      d.deductions += r.deductions;
+      d.net += r.netSalary;
+      byDepartment.set(r.department, d);
+    }
+    const departments = [...byDepartment.entries()].sort(([a], [b]) => a.localeCompare(b));
+    const moneyColumns = [
+      { header: "Basic", format: "inr" as const },
+      { header: "Allowances", format: "inr" as const },
+      { header: "Deductions", format: "inr" as const },
+      { header: "Net salary", format: "inr" as const },
+    ];
+    const totals = [summary.totalBasic, summary.totalAllowances, summary.totalDeductions, summary.totalNetSalary];
+    return [
+      {
+        name: "By department",
+        title: `Payroll summary, ${summary.monthName}`,
+        note: `${summary.employeeCount} employees`,
+        columns: [{ header: "Department" }, { header: "Employees", format: "int" }, ...moneyColumns],
+        rows: departments.map(([name, d]) => [name, d.people, d.basic, d.allowances, d.deductions, d.net]),
+        totals: ["Total", summary.employeeCount, ...totals],
+        chart: { type: "column", title: `Net salary by department, ${summary.monthName}`, categoryColumn: 0, seriesColumns: [5] },
+      },
+      {
+        name: "Employees",
+        title: `Payroll by employee, ${summary.monthName}`,
+        columns: [{ header: "Employee" }, { header: "Employee ID" }, { header: "Department" }, ...moneyColumns, { header: "Status" }],
+        rows: summary.records.map((r) => [
+          r.employeeName,
+          r.employeeCode,
+          r.department,
+          r.basicSalary,
+          r.allowances,
+          r.deductions,
+          r.netSalary,
+          r.status.charAt(0).toUpperCase() + r.status.slice(1),
+        ]),
+        totals: ["Total", null, null, ...totals, null],
+      },
+    ];
+  };
 
   const exportToPDF = async () => {
     if (!summary) return;
@@ -214,7 +265,7 @@ export function PayrollSummaryReport() {
                 ))}
               </SelectContent>
             </Select>
-            <Button onClick={exportToPDF} disabled={isExporting || !summary?.records.length} className="col-span-2 sm:col-span-1">
+            <Button onClick={exportToPDF} disabled={isExporting || !summary?.records.length}>
               {isExporting ? (
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />
               ) : (
@@ -222,6 +273,11 @@ export function PayrollSummaryReport() {
               )}
               Export PDF
             </Button>
+            <ExcelExportButton
+              fileName={`peoplo-payroll-${selectedYear}-${selectedMonth.padStart(2, "0")}`}
+              build={excelSheets}
+              disabled={!summary?.records.length}
+            />
           </div>
         </div>
       </CardHeader>

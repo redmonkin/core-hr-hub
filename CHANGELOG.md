@@ -6,6 +6,12 @@ When you update a self-hosted copy, read the **Upgrade notes** of every version 
 
 ## [Unreleased]
 
+### Excel exports with charts
+
+- **Reports overview**: each chart (headcount, employee growth, departments, leave, payroll) has an **Excel** button, and **Download {year} (Excel)** puts all of them in one workbook. For each chart there's a chart sheet (the numbers the chart plots, with an editable Excel chart) and a data sheet with the records behind it: who joined or left, everyone employed in the year, active employees by department, every approved leave. Payroll is exported as department totals per month only, never individual salaries.
+- **Every report tab** (attendance, payroll summary, leave balances, asset inventory, employee report) now has **Export Excel** next to Export PDF, with the same tables, real numbers and dates you can sort and filter, and charts where there's a summary (payroll by department, leave used and left, assets by status and category).
+- **Departments**: the employee count now leaves out people who have left, and the page no longer shows blank counts until you refresh.
+
 ### Leave: carry forward, changes after approval, and the calendar for everyone
 
 - **Carry forward**: each leave type has a "Carry forward up to" setting (Annual Leave: 5 days). On 1 January, unused days up to that limit roll into the new year and last the whole year. Balances show "includes 5 carried from 2026". HR can adjust anyone's carried days, with a reason, from the leave balance report.

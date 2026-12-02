@@ -22,6 +22,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Download, Clock, AlertTriangle, Timer, Loader2 } from "lucide-react";
 import { useAttendanceReportData } from "@/hooks/useAttendanceReport";
 import { useCompanyBranding } from "@/hooks/useCompanyBranding";
+import { ExcelExportButton } from "./ExcelExportButton";
+import type { SheetSpec } from "@/lib/xlsx";
 import { drawPdfHeader, drawPdfFooter, fetchImageAsDataUrl, PDF_TABLE_HEAD_STYLE, PDF_COLORS } from "@/lib/pdfTheme";
 import { toneClass } from "@/lib/statusStyles";
 import jsPDF from "jspdf";
@@ -70,6 +72,52 @@ export function AttendanceReport() {
     parseInt(selectedYear)
   );
   const { data: branding } = useCompanyBranding();
+
+  const excelSheets = (): SheetSpec[] =>
+    summary
+      ? [
+          {
+            name: `Attendance ${summary.monthName}`,
+            title: `Attendance: late arrivals and overtime, ${summary.monthName}`,
+            note: `${summary.totalEmployees} employees · average late time ${formatDuration(summary.avgLateMinutes)}`,
+            columns: [
+              { header: "Employee" },
+              { header: "Employee ID" },
+              { header: "Department" },
+              { header: "Shift" },
+              { header: "Days worked", format: "int" },
+              { header: "Hours worked", format: "decimal" },
+              { header: "Late arrivals", format: "int" },
+              { header: "Late (minutes)", format: "int" },
+              { header: "Overtime (hours)", format: "decimal" },
+            ],
+            rows: summary.records.map((r) => [
+              r.employeeName,
+              r.employeeCode,
+              r.department,
+              r.workingHoursStart && r.workingHoursEnd
+                ? `${r.workingHoursStart.slice(0, 5)}–${r.workingHoursEnd.slice(0, 5)}`
+                : "",
+              r.totalDays,
+              Math.round(r.totalHours * 100) / 100,
+              r.lateArrivals,
+              r.totalLateMinutes,
+              Math.round(r.totalOvertimeHours * 100) / 100,
+            ]),
+            totals: [
+              "Total",
+              null,
+              null,
+              null,
+              summary.records.reduce((sum, r) => sum + r.totalDays, 0),
+              Math.round(summary.records.reduce((sum, r) => sum + r.totalHours, 0) * 100) / 100,
+              summary.totalLateArrivals,
+              summary.records.reduce((sum, r) => sum + r.totalLateMinutes, 0),
+              Math.round(summary.totalOvertimeHours * 100) / 100,
+            ],
+          },
+        ]
+      : [];
 
   const exportToPDF = async () => {
     if (!summary) return;
@@ -192,7 +240,7 @@ export function AttendanceReport() {
                 ))}
               </SelectContent>
             </Select>
-            <Button onClick={exportToPDF} disabled={isExporting || !summary?.records.length} className="col-span-2 sm:col-span-1">
+            <Button onClick={exportToPDF} disabled={isExporting || !summary?.records.length}>
               {isExporting ? (
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />
               ) : (
@@ -200,6 +248,11 @@ export function AttendanceReport() {
               )}
               Export PDF
             </Button>
+            <ExcelExportButton
+              fileName={`peoplo-attendance-${selectedYear}-${selectedMonth.padStart(2, "0")}`}
+              build={excelSheets}
+              disabled={!summary?.records.length}
+            />
           </div>
         </div>
       </CardHeader>

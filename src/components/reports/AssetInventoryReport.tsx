@@ -6,6 +6,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Download, Package } from "lucide-react";
 import { useAssetReport } from "@/hooks/useAssetReport";
 import { useCompanyBranding } from "@/hooks/useCompanyBranding";
+import { ExcelExportButton } from "./ExcelExportButton";
+import type { SheetSpec } from "@/lib/xlsx";
 import { drawPdfHeader, drawPdfFooter, fetchImageAsDataUrl, formatCurrencyForPdf, PDF_TABLE_HEAD_STYLE, PDF_COLORS } from "@/lib/pdfTheme";
 import { statusBadgeClass } from "@/lib/statusStyles";
 import { ASSET_STATUS_LABELS, assetStatusTone, type AssetStatus } from "@/hooks/useAssets";
@@ -31,6 +33,73 @@ function getStatusBadge(status: string) {
 export function AssetInventoryReport() {
   const { data: report, isLoading, error } = useAssetReport();
   const { data: branding } = useCompanyBranding();
+
+  const excelSheets = (): SheetSpec[] => {
+    if (!report) return [];
+    const label = (status: string) => ASSET_STATUS_LABELS[status as AssetStatus] ?? status;
+    const sheets: SheetSpec[] = [
+      {
+        name: "By status",
+        title: "Asset inventory by status",
+        note: `${report.totalAssets} assets · repair spend ${formatCurrency(report.repairSpendThisYear)} this year, ${formatCurrency(report.repairSpendTotal)} in total`,
+        columns: [{ header: "Status" }, { header: "Assets", format: "int" }],
+        rows: report.byStatus.map((item) => [label(item.status), item.count]),
+        totals: ["Total", report.totalAssets],
+        chart: { type: "doughnut", title: "Assets by status", categoryColumn: 0, seriesColumns: [1] },
+      },
+      {
+        name: "By category",
+        title: "Asset inventory by category",
+        columns: [{ header: "Category" }, { header: "Assets", format: "int" }],
+        rows: report.byCategory.map((item) => [item.category, item.count]),
+        totals: ["Total", report.totalAssets],
+        chart: { type: "column", title: "Assets by category", categoryColumn: 0, seriesColumns: [1] },
+      },
+      {
+        name: "Assets",
+        title: "Asset details",
+        columns: [
+          { header: "Code" },
+          { header: "Name" },
+          { header: "Category" },
+          { header: "Status" },
+          { header: "Cost", format: "inr" },
+          { header: "Repair spend", format: "inr" },
+          { header: "Assigned to" },
+        ],
+        rows: report.records.map((a) => [a.assetCode, a.name, a.category, label(a.status), a.purchaseCost, a.repairSpend || null, a.assignedTo]),
+        totals: ["Total", null, null, null, report.totalValue, report.repairSpendTotal, null],
+      },
+    ];
+    if (report.repairs.length > 0) {
+      sheets.push({
+        name: "Repairs",
+        title: "Repairs",
+        columns: [
+          { header: "Asset" },
+          { header: "Code" },
+          { header: "Problem" },
+          { header: "Vendor" },
+          { header: "Sent", format: "date" },
+          { header: "Back", format: "date" },
+          { header: "Estimate", format: "inr" },
+          { header: "Cost", format: "inr" },
+        ],
+        rows: report.repairs.map((r) => [
+          r.assetName,
+          r.assetCode,
+          r.problem,
+          r.vendor ?? "",
+          r.sentDate,
+          r.returnedDate ?? "In repair",
+          r.estimatedCost,
+          r.cost,
+        ]),
+        totals: ["Total spent", null, null, null, null, null, null, report.repairSpendTotal],
+      });
+    }
+    return sheets;
+  };
 
   const exportToPDF = async () => {
     if (!report) return;
@@ -161,10 +230,17 @@ export function AssetInventoryReport() {
             <CardDescription>Complete inventory of all company assets</CardDescription>
           </div>
         </div>
-        <Button onClick={exportToPDF} disabled={isLoading || !report} className="w-full shrink-0 sm:w-auto">
-          <Download className="mr-2 h-4 w-4" />
-          Export PDF
-        </Button>
+        <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex">
+          <Button onClick={exportToPDF} disabled={isLoading || !report}>
+            <Download className="mr-2 h-4 w-4" />
+            Export PDF
+          </Button>
+          <ExcelExportButton
+            fileName={`peoplo-assets-${new Date().toISOString().slice(0, 10)}`}
+            build={excelSheets}
+            disabled={isLoading || !report}
+          />
+        </div>
       </CardHeader>
       <CardContent>
         {isLoading ? (

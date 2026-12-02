@@ -15,6 +15,8 @@ import {
 } from "@/hooks/useLeaveBalanceReport";
 import { useCompanyBranding } from "@/hooks/useCompanyBranding";
 import { usePermissions } from "@/hooks/usePermissions";
+import { ExcelExportButton } from "./ExcelExportButton";
+import type { SheetSpec } from "@/lib/xlsx";
 import { CarryForwardDialog, type CarryForwardTarget } from "./CarryForwardDialog";
 import { drawPdfHeader, drawPdfFooter, fetchImageAsDataUrl, PDF_TABLE_HEAD_STYLE, PDF_COLORS } from "@/lib/pdfTheme";
 import { cn } from "@/lib/utils";
@@ -161,6 +163,86 @@ export function LeaveBalanceReport() {
     return { used, pending, runningLow };
   }, [rows]);
 
+  const excelSheets = (): SheetSpec[] => {
+    if (!report) return [];
+    const types = report.leaveTypes;
+    const filtersNote = [
+      department !== "all" ? `Department: ${department}` : "",
+      search.trim() ? `Search: ${search.trim()}` : "",
+    ].filter(Boolean).join(" · ");
+    const byType = types.map((lt) => {
+      const cells = rows.map((r) => r.balances.find((b) => b.leaveTypeId === lt.id)).filter((c): c is LeaveBalanceCell => !!c && c.eligible);
+      const capped = lt.daysPerYear > 0 || cells.some((c) => c.carried > 0);
+      return [
+        lt.name,
+        cells.length,
+        capped ? cells.reduce((s, c) => s + c.total, 0) : null,
+        cells.reduce((s, c) => s + c.used, 0),
+        cells.reduce((s, c) => s + c.pending, 0),
+        capped ? cells.reduce((s, c) => s + Math.max(c.remaining, 0), 0) : null,
+      ];
+    });
+    return [
+      {
+        name: `By leave type ${report.year}`,
+        title: `Leave balances by leave type, ${report.year}`,
+        note: filtersNote || `${rows.length} employees`,
+        columns: [
+          { header: "Leave type" },
+          { header: "Employees", format: "int" },
+          { header: "Days allowed", format: "decimal" },
+          { header: "Used", format: "decimal" },
+          { header: "Pending", format: "decimal" },
+          { header: "Left", format: "decimal" },
+        ],
+        rows: byType,
+        chart: {
+          type: "stacked-column",
+          title: `Leave used and left, ${report.year}`,
+          categoryColumn: 0,
+          seriesColumns: [3, 4, 5],
+          colors: ["0369A1", "F59E0B", "CBD5E1"],
+        },
+      },
+      {
+        name: `Balances ${report.year}`,
+        title: `Leave balance per person, ${report.year}`,
+        note: "Days allowed include days carried forward from last year.",
+        columns: [
+          { header: "Employee" },
+          { header: "Employee ID" },
+          { header: "Department" },
+          { header: "Leave type" },
+          { header: "Allowance", format: "decimal" },
+          { header: "Carried forward", format: "decimal" },
+          { header: "Days allowed", format: "decimal" },
+          { header: "Used", format: "decimal" },
+          { header: "Pending", format: "decimal" },
+          { header: "Left", format: "decimal" },
+        ],
+        rows: rows.flatMap((r) =>
+          r.balances
+            .filter((b) => b.eligible)
+            .map((b) => {
+              const capped = b.total > 0;
+              return [
+                r.employeeName,
+                r.employeeCode,
+                r.department,
+                types.find((lt) => lt.id === b.leaveTypeId)?.name ?? "",
+                capped ? b.allowance : null,
+                b.carried || null,
+                capped ? b.total : null,
+                b.used,
+                b.pending,
+                capped ? b.remaining : null,
+              ];
+            }),
+        ),
+      },
+    ];
+  };
+
   const exportToPDF = async () => {
     if (!report || rows.length === 0) return;
     setIsExporting(true);
@@ -266,6 +348,12 @@ export function LeaveBalanceReport() {
               {isExporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
               Export PDF
             </Button>
+            <ExcelExportButton
+              fileName={`peoplo-leave-balances-${selectedYear}`}
+              build={excelSheets}
+              disabled={rows.length === 0}
+              className="flex-1 sm:flex-none"
+            />
           </div>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">
