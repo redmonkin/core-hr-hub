@@ -9,6 +9,8 @@ export interface LeaveType {
   description: string | null;
   days_per_year: number;
   is_paid: boolean | null;
+  max_days_per_request: number | null;
+  max_days_per_year: number | null;
 }
 
 export function useLeaveTypes() {

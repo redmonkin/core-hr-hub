@@ -921,6 +921,38 @@ SELECT tests.rows('unpaid leave has no balance limit', 'alice',
   $$INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
     VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000003', '2026-11-02', '2026-11-27', 20)$$, 1);
 
+-- Limits: Annual at most 10 days in one request, Unpaid at most 15 days a year
+UPDATE public.leave_types SET max_days_per_request = 10 WHERE id = '20000000-0000-0000-0000-000000000002';
+UPDATE public.leave_types SET max_days_per_year = 15 WHERE id = '20000000-0000-0000-0000-000000000003';
+SELECT tests.fails('a request longer than the leave type allows is refused', 'alice',
+  $$INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
+    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000002', '2027-01-04', '2027-01-18', 11)$$,
+  'at most 10 days in one request');
+SELECT tests.rows('a request up to the limit is fine', 'alice',
+  $$INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
+    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000002', '2027-01-04', '2027-01-15', 10)
+    RETURNING id$$, 1);
+SELECT tests.fails('unpaid leave beyond the yearly cap is refused', 'alice',
+  $$INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
+    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000003', '2026-11-02', '2026-11-20', 15);
+    INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
+    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000003', '2026-12-01', '2026-12-01', 1)$$,
+  'limited to 15 days a year: 15 already taken or requested, 0 left');
+SELECT tests.rows('the yearly cap starts again next year', 'alice',
+  $$INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
+    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000003', '2026-11-02', '2026-11-20', 15);
+    INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count)
+    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000003', '2027-01-04', '2027-01-04', 1)
+    RETURNING id$$, 1);
+SELECT tests.rows('HR can record leave beyond the limits', 'hr',
+  $$INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count, status)
+    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000003', '2026-11-02', '2026-11-27', 20, 'approved')
+    RETURNING id$$, 1);
+SELECT tests.rows('the balance shows unpaid leave used', 'hr',
+  $$INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days_count, status)
+    VALUES ('00000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-000000000003', '2026-11-02', '2026-11-06', 5, 'approved');
+    SELECT * FROM leave_balance('00000000-0000-0000-0000-00000000000a', 2026) WHERE leave_type_name = 'Unpaid' AND used = 5$$, 1);
+
 -- A pending and an approved request of Alice's to act on
 INSERT INTO public.leave_requests (id, employee_id, leave_type_id, start_date, end_date, days_count, status) VALUES
   ('30000000-0000-0000-0000-000000000020', '00000000-0000-0000-0000-00000000000a',
@@ -961,8 +993,11 @@ SELECT tests.after('managers change the dates of an approved leave; days are cou
     AND EXISTS (SELECT 1 FROM leave_request_changes WHERE leave_request_id = '30000000-0000-0000-0000-000000000021'
                 AND action = 'dates_changed' AND old_days = 3 AND new_days = 1)$$);
 SELECT tests.fails('changed dates are checked against the balance', 'manager',
-  $$SELECT change_leave_dates('30000000-0000-0000-0000-000000000021', '2026-11-23', '2026-12-08', 'Extended')$$,
+  $$SELECT change_leave_dates('30000000-0000-0000-0000-000000000021', '2026-11-23', '2026-12-04', 'Extended')$$,
   'Not enough leave left');
+SELECT tests.fails('changed dates are checked against the per-request limit', 'manager',
+  $$SELECT change_leave_dates('30000000-0000-0000-0000-000000000021', '2026-11-23', '2026-12-07', 'Extended')$$,
+  'at most 10 days in one request');
 
 SELECT tests.rows('everyone sees who is on leave', 'bob',
   $$SELECT * FROM company_leave_calendar('2026-11-01', '2026-11-30')

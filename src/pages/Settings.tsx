@@ -67,8 +67,22 @@ interface LeaveTypeForm {
   description: string;
   days_per_year: number;
   carry_forward_max: number;
+  /** Blank = no limit */
+  max_days_per_request: number | null;
+  max_days_per_year: number | null;
   is_paid: boolean;
 }
+
+const EMPTY_LEAVE_FORM: LeaveTypeForm = {
+  name: '', description: '', days_per_year: 0, carry_forward_max: 0,
+  max_days_per_request: null, max_days_per_year: null, is_paid: true,
+};
+
+/** A blank or invalid number field means "no limit" */
+const limitValue = (raw: string): number | null => {
+  const n = parseInt(raw);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 366) : null;
+};
 
 type SettingsTab =
   | "user-roles"
@@ -114,13 +128,7 @@ const Settings = () => {
   // Leave type state
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
   const [editingLeave, setEditingLeave] = useState<{ id: string } | null>(null);
-  const [leaveForm, setLeaveForm] = useState<LeaveTypeForm>({ 
-    name: '', 
-    description: '', 
-    days_per_year: 0, 
-    carry_forward_max: 0,
-    is_paid: true 
-  });
+  const [leaveForm, setLeaveForm] = useState<LeaveTypeForm>(EMPTY_LEAVE_FORM);
 
   const { data: departments = [], isLoading: loadingDepts } = useDepartments();
   const { data: leaveTypes = [], isLoading: loadingLeaves } = useLeaveTypes();
@@ -187,6 +195,8 @@ const Settings = () => {
         description: data.description.trim() || null,
         days_per_year: data.days_per_year,
         carry_forward_max: data.carry_forward_max,
+        max_days_per_request: data.max_days_per_request,
+        max_days_per_year: data.max_days_per_year,
         is_paid: data.is_paid,
       });
       if (error) throw error;
@@ -194,7 +204,7 @@ const Settings = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['leave-types'] });
       setLeaveDialogOpen(false);
-      setLeaveForm({ name: '', description: '', days_per_year: 0, carry_forward_max: 0, is_paid: true });
+      setLeaveForm(EMPTY_LEAVE_FORM);
       toast({ title: "Leave type created", description: "New leave type has been added." });
     },
     onError: (error: Error) => {
@@ -209,6 +219,8 @@ const Settings = () => {
         description: data.description.trim() || null,
         days_per_year: data.days_per_year,
         carry_forward_max: data.carry_forward_max,
+        max_days_per_request: data.max_days_per_request,
+        max_days_per_year: data.max_days_per_year,
         is_paid: data.is_paid,
       }).eq('id', id);
       if (error) throw error;
@@ -217,7 +229,7 @@ const Settings = () => {
       queryClient.invalidateQueries({ queryKey: ['leave-types'] });
       setLeaveDialogOpen(false);
       setEditingLeave(null);
-      setLeaveForm({ name: '', description: '', days_per_year: 0, carry_forward_max: 0, is_paid: true });
+      setLeaveForm(EMPTY_LEAVE_FORM);
       toast({ title: "Leave type updated", description: "Leave type has been updated." });
     },
     onError: (error: Error) => {
@@ -271,13 +283,15 @@ const Settings = () => {
     setDeptDialogOpen(true);
   };
 
-  const handleEditLeave = (leave: { id: string; name: string; description: string | null; days_per_year: number; carry_forward_max: number; is_paid: boolean | null }) => {
+  const handleEditLeave = (leave: { id: string; name: string; description: string | null; days_per_year: number; carry_forward_max: number; max_days_per_request: number | null; max_days_per_year: number | null; is_paid: boolean | null }) => {
     setEditingLeave({ id: leave.id });
     setLeaveForm({ 
       name: leave.name, 
       description: leave.description || '', 
       days_per_year: leave.days_per_year,
       carry_forward_max: leave.carry_forward_max,
+      max_days_per_request: leave.max_days_per_request,
+      max_days_per_year: leave.max_days_per_year,
       is_paid: leave.is_paid ?? true,
     });
     setLeaveDialogOpen(true);
@@ -496,7 +510,7 @@ const Settings = () => {
                   setLeaveDialogOpen(open);
                   if (!open) {
                     setEditingLeave(null);
-                    setLeaveForm({ name: '', description: '', days_per_year: 0, carry_forward_max: 0, is_paid: true });
+                    setLeaveForm(EMPTY_LEAVE_FORM);
                   }
                 }}>
                   <DialogTrigger asChild>
@@ -557,6 +571,43 @@ const Settings = () => {
                           Unused days that roll over into next year on 1 January. 0 means nothing carries over.
                         </p>
                       </div>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-2">
+                          <Label htmlFor="maxPerRequest">Most days in one request</Label>
+                          <Input
+                            id="maxPerRequest"
+                            type="number"
+                            min="1"
+                            max="366"
+                            placeholder="No limit"
+                            value={leaveForm.max_days_per_request ?? ''}
+                            onChange={(e) => setLeaveForm(prev => ({ ...prev, max_days_per_request: limitValue(e.target.value) }))}
+                            aria-describedby="maxPerRequestHelp"
+                          />
+                          <p id="maxPerRequestHelp" className="text-xs text-muted-foreground">
+                            Working days. Leave blank for no limit.
+                          </p>
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="maxPerYear">Most days a year</Label>
+                          <Input
+                            id="maxPerYear"
+                            type="number"
+                            min="1"
+                            max="366"
+                            placeholder="No limit"
+                            value={leaveForm.max_days_per_year ?? ''}
+                            onChange={(e) => setLeaveForm(prev => ({ ...prev, max_days_per_year: limitValue(e.target.value) }))}
+                            aria-describedby="maxPerYearHelp"
+                          />
+                          <p id="maxPerYearHelp" className="text-xs text-muted-foreground">
+                            Approved and pending days. Useful for unpaid leave. Blank for no limit.
+                          </p>
+                        </div>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        People with leave management access can record leave beyond these limits.
+                      </p>
                       <div className="flex items-center justify-between rounded-lg border border-border p-3">
                         <div>
                           <Label htmlFor="isPaid">Paid leave</Label>
@@ -608,6 +659,12 @@ const Settings = () => {
                             {leave.days_per_year}
                             {leave.carry_forward_max > 0 && (
                               <span className="block text-xs text-muted-foreground">carries {leave.carry_forward_max}</span>
+                            )}
+                            {leave.max_days_per_request != null && (
+                              <span className="block text-xs text-muted-foreground">max {leave.max_days_per_request}/request</span>
+                            )}
+                            {leave.max_days_per_year != null && (
+                              <span className="block text-xs text-muted-foreground">max {leave.max_days_per_year}/year</span>
                             )}
                           </TableCell>
                           <TableCell className="hidden sm:table-cell">

@@ -25,6 +25,15 @@ ALTER TABLE public.leave_types
 
 UPDATE public.leave_types SET carry_forward_max = 5 WHERE lower(name) = 'annual leave';
 
+-- Limits: most working days in one request, and a yearly cap for leave that has
+-- no allowance (unpaid leave). HR (leaves:manage) can record beyond them.
+ALTER TABLE public.leave_types
+  ADD COLUMN max_days_per_request integer CHECK (max_days_per_request IS NULL OR max_days_per_request BETWEEN 1 AND 366),
+  ADD COLUMN max_days_per_year integer CHECK (max_days_per_year IS NULL OR max_days_per_year BETWEEN 1 AND 366);
+
+UPDATE public.leave_types SET max_days_per_request = 10 WHERE lower(name) = 'annual leave';
+UPDATE public.leave_types SET max_days_per_year = 15 WHERE lower(name) = 'unpaid leave';
+
 CREATE TABLE public.leave_carry_forwards (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   employee_id uuid NOT NULL REFERENCES public.employees(id) ON DELETE CASCADE,
@@ -113,6 +122,11 @@ BEGIN
     SELECT e.leave_type_id FROM public.employee_leave_eligibility e WHERE e.employee_id = _employee_id
     UNION
     SELECT c.leave_type_id FROM public.leave_carry_forwards c WHERE c.employee_id = _employee_id AND c.year = _year
+    UNION
+    -- leave open to everyone (unpaid) once it has been used this year
+    SELECT r.leave_type_id FROM public.leave_requests r
+    WHERE r.employee_id = _employee_id AND r.status IN ('approved', 'pending')
+      AND extract(year FROM r.start_date) = _year
   )
   SELECT
     lt.id,
@@ -156,6 +170,45 @@ AS $$
   WHERE lt.id = _leave_type_id
 $$;
 REVOKE EXECUTE ON FUNCTION public.leave_days_available(uuid, uuid, integer, uuid) FROM PUBLIC, anon, authenticated;
+
+-- The leave type's limits: most days in one request, and the yearly cap (approved
+-- and pending days in the leave's start year count), leaving out one request
+-- (the one being changed).
+CREATE OR REPLACE FUNCTION public.check_leave_limits(
+  _employee_id uuid, _leave_type_id uuid, _start date, _days integer, _except_request uuid DEFAULT NULL)
+RETURNS void
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  _type public.leave_types%ROWTYPE;
+  _taken integer;
+BEGIN
+  SELECT * INTO _type FROM public.leave_types WHERE id = _leave_type_id;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  IF _type.max_days_per_request IS NOT NULL AND _days > _type.max_days_per_request THEN
+    RAISE EXCEPTION '% can be at most % days in one request (this is %). Split it into separate requests or ask HR.',
+      _type.name, _type.max_days_per_request, _days USING ERRCODE = 'P0001';
+  END IF;
+  IF _type.max_days_per_year IS NOT NULL THEN
+    SELECT COALESCE(sum(r.days_count), 0)::int INTO _taken
+    FROM public.leave_requests r
+    WHERE r.employee_id = _employee_id AND r.leave_type_id = _leave_type_id
+      AND r.status IN ('approved', 'pending')
+      AND extract(year FROM r.start_date) = extract(year FROM _start)
+      AND r.id IS DISTINCT FROM _except_request;
+    IF _taken + _days > _type.max_days_per_year THEN
+      RAISE EXCEPTION '% is limited to % days a year: % already taken or requested, % left. Ask HR for more.',
+        _type.name, _type.max_days_per_year, _taken, GREATEST(_type.max_days_per_year - _taken, 0) USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.check_leave_limits(uuid, uuid, date, integer, uuid) FROM PUBLIC, anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Yearly carry forward (pg_cron, daily; only inserts what's missing, so HR's
@@ -271,6 +324,8 @@ BEGIN
     NEW.reviewed_by := NULL;
     NEW.reviewed_at := NULL;
     NEW.review_notes := NULL;
+
+    PERFORM public.check_leave_limits(NEW.employee_id, NEW.leave_type_id, NEW.start_date, NEW.days_count);
 
     SELECT COALESCE(is_paid, true) INTO _paid FROM public.leave_types WHERE id = NEW.leave_type_id;
     IF _paid THEN
@@ -478,6 +533,10 @@ BEGIN
   _days := public.leave_working_days(_start, _end);
   IF _days < 1 THEN
     RAISE EXCEPTION 'These dates have no working days (weekends and holidays aren''t counted).' USING ERRCODE = 'P0001';
+  END IF;
+
+  IF public.is_end_user_request() AND NOT public.can('leaves', 'manage') THEN
+    PERFORM public.check_leave_limits(_r.employee_id, _r.leave_type_id, _start, _days, _request_id);
   END IF;
 
   SELECT COALESCE(is_paid, true) INTO _paid FROM public.leave_types WHERE id = _r.leave_type_id;

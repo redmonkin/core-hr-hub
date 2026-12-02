@@ -162,3 +162,38 @@ export function countLeaveDays(
   }
   return n;
 }
+
+export interface LeaveTypeLimits {
+  name: string;
+  /** Most working days in one request (null = no limit) */
+  max_days_per_request: number | null;
+  /** Most approved + pending days in a year (null = no limit) */
+  max_days_per_year: number | null;
+}
+
+/** Days still free under a leave type's yearly cap, or null when it has none. */
+export function yearlyCapLeft(type: LeaveTypeLimits, balance?: EmployeeLeaveBalance): number | null {
+  if (type.max_days_per_year == null) return null;
+  const taken = balance ? balance.used + balance.pending : 0;
+  return Math.max(type.max_days_per_year - taken, 0);
+}
+
+/**
+ * Why a request of `days` breaks the leave type's limits, or null when it
+ * doesn't. Mirrors check_leave_limits() in the database.
+ */
+export function leaveLimitProblem(
+  type: LeaveTypeLimits,
+  days: number,
+  balance?: EmployeeLeaveBalance,
+): string | null {
+  if (days <= 0) return null;
+  if (type.max_days_per_request != null && days > type.max_days_per_request) {
+    return `${type.name} can be at most ${type.max_days_per_request} days in one request (this is ${days}). Split it into separate requests or ask HR.`;
+  }
+  const left = yearlyCapLeft(type, balance);
+  if (left != null && days > left) {
+    return `${type.name} is limited to ${type.max_days_per_year} days a year. You have ${left} left${balance && balance.pending > 0 ? " (requests waiting for approval count)" : ""}.`;
+  }
+  return null;
+}

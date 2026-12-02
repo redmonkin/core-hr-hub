@@ -19,7 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { DialogFooter } from "@/components/ui/dialog";
 import { pluralizeDays } from "@/lib/statusStyles";
 import { useLeaveBalances } from "@/hooks/useLeaveBalances";
-import { countLeaveDays, paidLeaveLeft, type EmployeeLeaveBalance } from "@/lib/leaveBalances";
+import { countLeaveDays, leaveLimitProblem, paidLeaveLeft, yearlyCapLeft, type EmployeeLeaveBalance } from "@/lib/leaveBalances";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -94,13 +94,17 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
         name: unpaidLeaveType.name,
         is_paid: false,
         days_per_year: 0,
-        description: "Unlimited",
+        description: "Unpaid",
+        max_days_per_request: null,
+        max_days_per_year: null,
       });
     }
     return allocated;
   }, [allLeaveTypes, eligibility, unpaidLeaveType]);
 
   const isUnpaid = !!unpaidLeaveType && leaveTypeId === unpaidLeaveType.id;
+  // Limits set on the leave type (Settings → Leave types)
+  const limitsOf = (id: string) => allLeaveTypes?.find((t) => t.id === id);
 
   // Balances for the year the leave starts in (allowance + carried forward,
   // minus approved and pending days). The database enforces the same numbers.
@@ -169,7 +173,13 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
     ? leaveBalances[leaveTypeId]
     : null;
   const exceedsBalance = !!selectedBalance && daysCount > 0 && (selectedBalance.available - daysCount) < 0;
-  const isValid = leaveTypeId && startDate && endDate && daysCount > 0 && reason.trim().length >= 10 && !exceedsBalance;
+  const selectedLimits = leaveTypeId ? limitsOf(leaveTypeId) : undefined;
+  const limitProblem = selectedLimits ? leaveLimitProblem(selectedLimits, daysCount, leaveBalances[leaveTypeId]) : null;
+  const unpaidCapLeft = unpaidLeaveType && limitsOf(unpaidLeaveType.id)
+    ? yearlyCapLeft(limitsOf(unpaidLeaveType.id)!, leaveBalances[unpaidLeaveType.id])
+    : null;
+  const unpaidCapLabel = unpaidCapLeft == null ? "Unlimited" : `${unpaidCapLeft} left`;
+  const isValid = leaveTypeId && startDate && endDate && daysCount > 0 && reason.trim().length >= 10 && !exceedsBalance && !limitProblem;
 
   const isDialog = variant === "dialog";
   const fieldId = `leave-${variant}`;
@@ -190,7 +200,7 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
                       className="cursor-pointer text-xs py-1 px-2.5"
                       onClick={() => setLeaveTypeId(type.id)}
                     >
-                      {type.name}: Unlimited
+                      {type.name}: {unpaidCapLabel}
                     </Badge>
                   );
                 }
@@ -232,7 +242,7 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
                     if (isUnpaidType) {
                       return (
                         <SelectItem key={type.id} value={type.id}>
-                          {type.name} (Unpaid · Unlimited)
+                          {type.name} (Unpaid · {unpaidCapLabel})
                         </SelectItem>
                       );
                     }
@@ -258,11 +268,12 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
                   {selectedBalance.available} of {selectedBalance.total} days
                 </span>
               </div>
-              {(selectedBalance.carried > 0 || selectedBalance.pending > 0) && (
+              {(selectedBalance.carried > 0 || selectedBalance.pending > 0 || selectedLimits?.max_days_per_request != null) && (
                 <p className="mt-1 text-xs text-muted-foreground">
                   {[
                     selectedBalance.carried > 0 ? `includes ${selectedBalance.carried} carried from ${balanceYear - 1}` : "",
                     selectedBalance.pending > 0 ? `${selectedBalance.pending} waiting for approval` : "",
+                    selectedLimits?.max_days_per_request != null ? `up to ${selectedLimits.max_days_per_request} days per request` : "",
                   ].filter(Boolean).join(" · ")}
                 </p>
               )}
@@ -282,8 +293,16 @@ export function LeaveRequestForm({ employeeId, variant = "card", onCancel, onSub
               <AlertTriangle className="h-4 w-4 text-amber-600" />
               <AlertDescription className="text-amber-700 dark:text-amber-400">
                 Unpaid leave is deducted from your pay.
+                {unpaidCapLeft != null && ` You can take ${pluralizeDays(unpaidCapLeft)} more in ${balanceYear}.`}
                 {paidLeft.length > 0 && ` You still have paid leave: ${paidLeft.map((b) => `${b.name} ${b.available}`).join(", ")}.`}
               </AlertDescription>
+            </Alert>
+          )}
+
+          {limitProblem && !exceedsBalance && (
+            <Alert variant="destructive">
+              <AlertTriangle className="h-4 w-4" />
+              <AlertDescription>{limitProblem}</AlertDescription>
             </Alert>
           )}
 

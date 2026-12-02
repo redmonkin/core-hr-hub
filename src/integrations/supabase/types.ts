@@ -1180,6 +1180,8 @@ export type Database = {
           description: string | null
           id: string
           is_paid: boolean | null
+          max_days_per_request: number | null
+          max_days_per_year: number | null
           name: string
         }
         Insert: {
@@ -1189,6 +1191,8 @@ export type Database = {
           description?: string | null
           id?: string
           is_paid?: boolean | null
+          max_days_per_request?: number | null
+          max_days_per_year?: number | null
           name: string
         }
         Update: {
@@ -1198,6 +1202,8 @@ export type Database = {
           description?: string | null
           id?: string
           is_paid?: boolean | null
+          max_days_per_request?: number | null
+          max_days_per_year?: number | null
           name?: string
         }
         Relationships: []

@@ -3,6 +3,8 @@ import {
   buildLeaveBalanceRecords,
   countLeaveDays,
   formatBalanceCell,
+  leaveLimitProblem,
+  yearlyCapLeft,
   paidLeaveLeft,
   toEmployeeLeaveBalance,
   usedShare,
@@ -111,5 +113,31 @@ describe("counting leave days", () => {
 
   it("is 0 when the range is backwards", () => {
     expect(countLeaveDays(d("2026-12-22"), d("2026-12-21"), [])).toBe(0);
+  });
+});
+
+describe("leave type limits", () => {
+  const annual = { name: "Annual Leave", max_days_per_request: 10, max_days_per_year: null };
+  const unpaid = { name: "Unpaid Leave", max_days_per_request: null, max_days_per_year: 15 };
+  const unpaidBalance = toEmployeeLeaveBalance({
+    leave_type_id: "u", leave_type_name: "Unpaid Leave", is_paid: false,
+    allowance: 0, carried: 0, used: 8, pending: 2,
+  });
+
+  it("refuses a request longer than the per-request limit", () => {
+    expect(leaveLimitProblem(annual, 10)).toBeNull();
+    expect(leaveLimitProblem(annual, 11)).toMatch(/at most 10 days in one request \(this is 11\)/);
+  });
+
+  it("counts approved and pending days against the yearly cap", () => {
+    expect(yearlyCapLeft(unpaid, unpaidBalance)).toBe(5);
+    expect(yearlyCapLeft(unpaid)).toBe(15);
+    expect(yearlyCapLeft(annual, unpaidBalance)).toBeNull();
+    expect(leaveLimitProblem(unpaid, 5, unpaidBalance)).toBeNull();
+    expect(leaveLimitProblem(unpaid, 6, unpaidBalance)).toMatch(/limited to 15 days a year\. You have 5 left \(requests waiting/);
+  });
+
+  it("has nothing to say before dates are picked", () => {
+    expect(leaveLimitProblem(annual, 0)).toBeNull();
   });
 });
