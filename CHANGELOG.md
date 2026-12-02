@@ -21,7 +21,7 @@ When you update a self-hosted copy, read the **Upgrade notes** of every version 
 ### Excel exports with charts
 
 - **Reports overview**: each chart (headcount, employee growth, departments, leave, payroll) has an **Excel** button, and **Download {year} (Excel)** puts all of them in one workbook. For each chart there's a chart sheet (the numbers the chart plots, with an editable Excel chart) and a data sheet with the records behind it: who joined or left, everyone employed in the year, active employees by department, every approved leave. Payroll is exported as department totals per month only, never individual salaries.
-- **Every report tab** (attendance, payroll summary, leave balances, asset inventory, employee report) now has **Export Excel** next to Export PDF, with the same tables, real numbers and dates you can sort and filter, and charts where there's a summary (payroll by department, leave used and left, assets by status and category).
+- **Every report tab** (attendance, payroll summary, leave balances, asset inventory, employee report) now has **Export Excel** next to Export PDF, with the same tables, real numbers and dates you can sort and filter, and charts where there's a summary (payroll by department, leave used and left, assets by status and category). The payroll summary Excel has department totals only; the PDF still lists each employee.
 - **Departments**: the employee count now leaves out people who have left, and the page no longer shows blank counts until you refresh.
 
 ### Leave: carry forward, changes after approval, and the calendar for everyone

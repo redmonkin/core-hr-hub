@@ -76,6 +76,7 @@ export function PayrollSummaryReport() {
   );
   const { data: branding } = useCompanyBranding();
 
+  // Department totals only: individual salaries stay out of spreadsheets
   const excelSheets = (): SheetSpec[] => {
     if (!summary) return [];
     const byDepartment = new Map<string, { people: number; basic: number; allowances: number; deductions: number; net: number }>();
@@ -105,22 +106,6 @@ export function PayrollSummaryReport() {
         rows: departments.map(([name, d]) => [name, d.people, d.basic, d.allowances, d.deductions, d.net]),
         totals: ["Total", summary.employeeCount, ...totals],
         chart: { type: "column", title: `Net salary by department, ${summary.monthName}`, categoryColumn: 0, seriesColumns: [5] },
-      },
-      {
-        name: "Employees",
-        title: `Payroll by employee, ${summary.monthName}`,
-        columns: [{ header: "Employee" }, { header: "Employee ID" }, { header: "Department" }, ...moneyColumns, { header: "Status" }],
-        rows: summary.records.map((r) => [
-          r.employeeName,
-          r.employeeCode,
-          r.department,
-          r.basicSalary,
-          r.allowances,
-          r.deductions,
-          r.netSalary,
-          r.status.charAt(0).toUpperCase() + r.status.slice(1),
-        ]),
-        totals: ["Total", null, null, ...totals, null],
       },
     ];
   };
