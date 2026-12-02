@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TaxDocumentsManager } from "@/components/payroll/TaxDocumentsManager";
 import {
   Pagination,
   PaginationContent,
@@ -652,6 +653,7 @@ const Payroll = () => {
             <TabsTrigger value="run">Pay run</TabsTrigger>
             <TabsTrigger value="history">History</TabsTrigger>
             <TabsTrigger value="salary">Salary structure</TabsTrigger>
+            <TabsTrigger value="tax">Tax documents</TabsTrigger>
           </TabsList>
 
           <TabsContent value="run" className="mt-6 space-y-4">
@@ -915,6 +917,10 @@ const Payroll = () => {
 
           <TabsContent value="salary" className="mt-6">
             <SalaryStructureManager canManage={canManage} />
+          </TabsContent>
+
+          <TabsContent value="tax" className="mt-6">
+            <TaxDocumentsManager canManage={canManage} />
           </TabsContent>
         </Tabs>
       </div>

@@ -667,24 +667,33 @@ export type Database = {
           document_type: string
           employee_id: string
           file_url: string
+          financial_year: string | null
           id: string
+          superseded_at: string | null
           uploaded_at: string
+          uploaded_by: string | null
         }
         Insert: {
           document_name: string
           document_type: string
           employee_id: string
           file_url: string
+          financial_year?: string | null
           id?: string
+          superseded_at?: string | null
           uploaded_at?: string
+          uploaded_by?: string | null
         }
         Update: {
           document_name?: string
           document_type?: string
           employee_id?: string
           file_url?: string
+          financial_year?: string | null
           id?: string
+          superseded_at?: string | null
           uploaded_at?: string
+          uploaded_by?: string | null
         }
         Relationships: [
           {
@@ -2246,6 +2255,7 @@ export type Database = {
           used: number
         }[]
       }
+      is_tax_document_type: { Args: { _type: string }; Returns: boolean }
       leave_working_days: { Args: { _end: string; _start: string }; Returns: number }
       set_leave_carry_forward: {
         Args: { _days: number; _employee_id: string; _leave_type_id: string; _reason: string; _year: number }

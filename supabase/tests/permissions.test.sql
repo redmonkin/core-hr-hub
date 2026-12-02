@@ -978,6 +978,67 @@ SELECT tests.rows('everyone sees birthdays (Feb 29 falls on Feb 28) and annivers
         OR (kind = 'anniversary' AND celebration_date = '2027-01-01' AND years = 2))$$, 2);
 
 -- ===========================================================================
+-- Tax documents (payroll uploads Form 16 and the like, by financial year)
+-- ===========================================================================
+-- Carol now also manages payroll (and still nothing about employees)
+INSERT INTO public.user_permissions (user_id, module, level) VALUES (tests.uid('carol'), 'payroll', 'manage');
+INSERT INTO public.employee_documents (id, employee_id, document_name, document_type, file_url) VALUES
+  ('c0000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000a', 'contract.pdf', 'contract',
+   '00000000-0000-0000-0000-00000000000a/contract.pdf');
+INSERT INTO public.employee_documents (id, employee_id, document_name, document_type, file_url, financial_year, uploaded_at) VALUES
+  ('c0000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-00000000000a', 'form16-old.pdf', 'form_16',
+   '00000000-0000-0000-0000-00000000000a/tax/form16-old.pdf', '2025-26', now() - interval '1 day');
+INSERT INTO storage.objects (bucket_id, name) VALUES
+  ('employee-documents', '00000000-0000-0000-0000-00000000000a/tax/form16-old.pdf');
+
+SELECT tests.after('payroll managers upload a Form 16; it replaces the older one, kept as history; the employee is told', 'carol',
+  $$INSERT INTO employee_documents (id, employee_id, document_name, document_type, file_url, financial_year)
+    VALUES ('c0000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-00000000000a', 'form16.pdf', 'form_16',
+            '00000000-0000-0000-0000-00000000000a/tax/form16.pdf', '2025-26')$$,
+  $$(SELECT superseded_at IS NOT NULL FROM employee_documents WHERE id = 'c0000000-0000-0000-0000-000000000002')
+    AND (SELECT superseded_at IS NULL AND uploaded_by = tests.uid('carol') FROM employee_documents WHERE id = 'c0000000-0000-0000-0000-000000000003')
+    AND EXISTS (SELECT 1 FROM notifications WHERE user_id = tests.uid('alice') AND title = 'Form 16 for FY 2025-26 updated')$$);
+SELECT tests.fails('payroll managers cannot upload other kinds of documents', 'carol',
+  $$INSERT INTO employee_documents (employee_id, document_name, document_type, file_url)
+    VALUES ('00000000-0000-0000-0000-00000000000a', 'c.pdf', 'contract', '00000000-0000-0000-0000-00000000000a/tax/c.pdf')$$,
+  'row-level security');
+SELECT tests.fails('tax documents must be filed under the employee''s tax folder', 'carol',
+  $$INSERT INTO employee_documents (employee_id, document_name, document_type, file_url, financial_year)
+    VALUES ('00000000-0000-0000-0000-00000000000a', 'f.pdf', 'form_16', '00000000-0000-0000-0000-00000000000b/tax/f.pdf', '2025-26')$$,
+  'row-level security');
+SELECT tests.fails('tax documents need a financial year', 'carol',
+  $$INSERT INTO employee_documents (employee_id, document_name, document_type, file_url)
+    VALUES ('00000000-0000-0000-0000-00000000000a', 'f.pdf', 'form_16', '00000000-0000-0000-0000-00000000000a/tax/f.pdf')$$,
+  'financial year');
+SELECT tests.fails('the financial year must run April to March', 'carol',
+  $$INSERT INTO employee_documents (employee_id, document_name, document_type, file_url, financial_year)
+    VALUES ('00000000-0000-0000-0000-00000000000a', 'f.pdf', 'form_16', '00000000-0000-0000-0000-00000000000a/tax/f.pdf', '2025-27')$$,
+  'financial_year');
+SELECT tests.rows('payroll managers see tax documents but not other documents', 'carol',
+  $$SELECT id FROM employee_documents$$, 1);
+SELECT tests.rows('employees see their own tax documents', 'alice',
+  $$SELECT id FROM employee_documents WHERE document_type = 'form_16'$$, 1);
+SELECT tests.rows('colleagues cannot see someone''s tax documents', 'bob',
+  $$SELECT id FROM employee_documents WHERE document_type = 'form_16'$$, 0);
+SELECT tests.after('removing the current file brings back the previous one', 'carol',
+  $$INSERT INTO employee_documents (id, employee_id, document_name, document_type, file_url, financial_year)
+      VALUES ('c0000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-00000000000a', 'wrong.pdf', 'form_16',
+              '00000000-0000-0000-0000-00000000000a/tax/wrong.pdf', '2025-26');
+    DELETE FROM employee_documents WHERE id = 'c0000000-0000-0000-0000-000000000004'$$,
+  $$(SELECT superseded_at IS NULL FROM employee_documents WHERE id = 'c0000000-0000-0000-0000-000000000002')$$);
+SELECT tests.rows('payroll managers cannot delete other documents', 'carol',
+  $$DELETE FROM employee_documents WHERE id = 'c0000000-0000-0000-0000-000000000001'$$, 0);
+SELECT tests.rows('payroll managers upload files to an employee''s tax folder', 'carol',
+  $$INSERT INTO storage.objects (bucket_id, name) VALUES ('employee-documents', '00000000-0000-0000-0000-00000000000a/tax/new.pdf')$$, 1);
+SELECT tests.fails('payroll managers cannot upload outside the tax folder', 'carol',
+  $$INSERT INTO storage.objects (bucket_id, name) VALUES ('employee-documents', '00000000-0000-0000-0000-00000000000a/new.pdf')$$,
+  'row-level security');
+SELECT tests.rows('payroll managers can read tax files only', 'carol',
+  $$SELECT name FROM storage.objects WHERE bucket_id = 'employee-documents'$$, 1);
+SELECT tests.rows('colleagues cannot read someone''s tax files', 'bob',
+  $$SELECT name FROM storage.objects WHERE name LIKE '%/tax/%'$$, 0);
+
+-- ===========================================================================
 -- Blocked users
 -- ===========================================================================
 SELECT tests.rows('blocked users cannot read their own record', 'erin',

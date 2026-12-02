@@ -10,7 +10,8 @@ import { useEmployeeDocuments, useUploadDocument, useDeleteDocument } from "@/ho
 import { supabase } from "@/integrations/supabase/client";
 import { format } from "date-fns";
 import { DocumentViewerDialog } from "./DocumentViewerDialog";
-import { UPLOADABLE_DOCUMENT_TYPES, documentTypeLabel } from "./documentTypes";
+import { UPLOADABLE_DOCUMENT_TYPES, documentTypeLabel, isTaxDocumentType } from "./documentTypes";
+import { financialYearLabel, lastCompletedFinancialYear, recentFinancialYears } from "@/lib/financialYear";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -34,6 +35,8 @@ interface EmployeeDocumentsProps {
 export function EmployeeDocuments({ employeeId, canUpload = true, canDelete = true, embedded = false }: EmployeeDocumentsProps) {
   const [selectedType, setSelectedType] = useState<string>("contract");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [financialYear, setFinancialYear] = useState(lastCompletedFinancialYear());
+  const isTax = isTaxDocumentType(selectedType);
   const [viewingDocument, setViewingDocument] = useState<{
     id: string;
     document_name: string;
@@ -61,6 +64,7 @@ export function EmployeeDocuments({ employeeId, canUpload = true, canDelete = tr
       employeeId,
       file: selectedFile,
       documentType: selectedType,
+      financialYear: isTax ? financialYear : undefined,
     });
 
     setSelectedFile(null);
@@ -108,6 +112,23 @@ export function EmployeeDocuments({ employeeId, canUpload = true, canDelete = tr
               </SelectContent>
             </Select>
           </div>
+          {isTax && (
+            <div className="space-y-1.5 sm:w-[140px]">
+              <Label htmlFor={`${employeeId}-doc-fy`}>Financial year</Label>
+              <Select value={financialYear} onValueChange={setFinancialYear}>
+                <SelectTrigger id={`${employeeId}-doc-fy`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {recentFinancialYears().map((fy) => (
+                    <SelectItem key={fy} value={fy}>
+                      {financialYearLabel(fy)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <div className="min-w-0 flex-1 space-y-1.5">
             <Label htmlFor={`${employeeId}-doc-file`}>File</Label>
             <Input
@@ -148,7 +169,9 @@ export function EmployeeDocuments({ employeeId, canUpload = true, canDelete = tr
                   <p className="break-words font-medium [overflow-wrap:anywhere]">{doc.document_name}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <Badge variant="outline" className="font-normal">{typeLabel}</Badge>
+                    {doc.financial_year && <span>{financialYearLabel(doc.financial_year)}</span>}
                     <span>{format(new Date(doc.uploaded_at), "MMM d, yyyy")}</span>
+                    {doc.superseded_at && <span className="italic">Replaced by a newer file</span>}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">

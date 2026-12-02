@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { isTaxDocumentType } from "@/components/documents/documentTypes";
 
 export interface EmployeeDocument {
   id: string;
@@ -9,6 +10,10 @@ export interface EmployeeDocument {
   document_type: string;
   file_url: string;
   uploaded_at: string;
+  /** "2025-26" for tax documents */
+  financial_year: string | null;
+  /** Set when a newer file of the same type and year replaced it (kept as history) */
+  superseded_at: string | null;
 }
 
 export function useEmployeeDocuments(employeeId: string | undefined) {
@@ -39,58 +44,72 @@ const ALLOWED_DOCUMENT_TYPES = [
   "image/png",
 ];
 
+/**
+ * Uploads a file to the employee's folder and records it. Tax documents need a
+ * financial year and go in the tax/ folder, which payroll can reach.
+ */
+export async function uploadEmployeeDocument({
+  employeeId,
+  file,
+  documentType,
+  financialYear,
+}: {
+  employeeId: string;
+  file: File;
+  documentType: string;
+  financialYear?: string;
+}) {
+  if (file.size > MAX_DOCUMENT_SIZE_BYTES) {
+    throw new Error("File is too large. Maximum size is 10MB.");
+  }
+  if (!ALLOWED_DOCUMENT_TYPES.includes(file.type)) {
+    throw new Error("Unsupported file type. Allowed: PDF, DOC, DOCX, JPG, PNG.");
+  }
+
+  const isTax = isTaxDocumentType(documentType);
+  if (isTax && !financialYear) {
+    throw new Error("Choose the financial year this tax document is for.");
+  }
+  // Sanitize filename: replace spaces and special characters with underscores
+  const sanitizedName = file.name
+    .replace(/[^a-zA-Z0-9.-]/g, "_")
+    .replace(/_+/g, "_");
+  // Tax documents live in the employee's tax/ folder, which payroll can reach
+  const fileName = `${employeeId}/${isTax ? "tax/" : ""}${Date.now()}-${sanitizedName}`;
+
+  // Upload file to storage
+  const { error: uploadError } = await supabase.storage
+    .from("employee-documents")
+    .upload(fileName, file);
+
+  if (uploadError) throw uploadError;
+
+  // Create document record - store the file path, not a public URL
+  const { data, error } = await supabase
+    .from("employee_documents")
+    .insert({
+      employee_id: employeeId,
+      document_name: file.name,
+      document_type: documentType,
+      file_url: fileName,
+      financial_year: isTax ? financialYear : null,
+    })
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
 export function useUploadDocument() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({
-      employeeId,
-      file,
-      documentType,
-    }: {
-      employeeId: string;
-      file: File;
-      documentType: string;
-    }) => {
-      if (file.size > MAX_DOCUMENT_SIZE_BYTES) {
-        throw new Error("File is too large. Maximum size is 10MB.");
-      }
-      if (!ALLOWED_DOCUMENT_TYPES.includes(file.type)) {
-        throw new Error("Unsupported file type. Allowed: PDF, DOC, DOCX, JPG, PNG.");
-      }
-
-      const fileExt = file.name.split(".").pop();
-      // Sanitize filename: replace spaces and special characters with underscores
-      const sanitizedName = file.name
-        .replace(/[^a-zA-Z0-9.-]/g, "_")
-        .replace(/_+/g, "_");
-      const fileName = `${employeeId}/${Date.now()}-${sanitizedName}`;
-
-      // Upload file to storage
-      const { error: uploadError } = await supabase.storage
-        .from("employee-documents")
-        .upload(fileName, file);
-
-      if (uploadError) throw uploadError;
-
-      // Create document record - store the file path, not a public URL
-      const { data, error } = await supabase
-        .from("employee_documents")
-        .insert({
-          employee_id: employeeId,
-          document_name: file.name,
-          document_type: documentType,
-          file_url: fileName,
-        })
-        .select()
-        .single();
-
-      if (error) throw error;
-      return data;
-    },
+    mutationFn: uploadEmployeeDocument,
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ["employee-documents", variables.employeeId] });
       queryClient.invalidateQueries({ queryKey: ["my-tax-documents", variables.employeeId] });
+      queryClient.invalidateQueries({ queryKey: ["tax-documents"] });
       toast.success("Document uploaded successfully");
     },
     onError: (error) => {
@@ -122,6 +141,7 @@ export function useDeleteDocument() {
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ["employee-documents", variables.employeeId] });
       queryClient.invalidateQueries({ queryKey: ["my-tax-documents", variables.employeeId] });
+      queryClient.invalidateQueries({ queryKey: ["tax-documents"] });
       toast.success("Document deleted successfully");
     },
     onError: (error) => {

@@ -6,6 +6,18 @@ When you update a self-hosted copy, read the **Upgrade notes** of every version 
 
 ## [Unreleased]
 
+### Tax documents (Form 16) from Payroll
+
+- **Payroll → Tax documents**: people who manage payroll can now upload Form 16 and other tax documents (12BB, 26AS, investment proofs, tax statements), even without access to employee records. Pick the financial year (April to March, defaulting to the one that just ended) and the document type, and see who has one and who doesn't, including people who have left.
+- **Bulk upload**: select many files at once; each is matched to an employee by the employee ID in its file name (e.g. `Form16_RM-012.pdf`). Review and correct the matches before uploading.
+- **History**: uploading a new file for the same person, type and year replaces it but keeps the old one under "Earlier versions". Removing a wrong upload brings back the previous file.
+- **Employees** see their tax documents grouped by financial year in Profile → Documents and get a notification when one is added or updated.
+- Payroll access covers tax documents only; other employee documents still need employee or onboarding access.
+
+### Upgrade notes (tax documents)
+
+- Apply `20261202100000_tax_documents.sql`. Existing tax documents keep working and show under "Other" until re-uploaded with a year.
+
 ### Excel exports with charts
 
 - **Reports overview**: each chart (headcount, employee growth, departments, leave, payroll) has an **Excel** button, and **Download {year} (Excel)** puts all of them in one workbook. For each chart there's a chart sheet (the numbers the chart plots, with an editable Excel chart) and a data sheet with the records behind it: who joined or left, everyone employed in the year, active employees by department, every approved leave. Payroll is exported as department totals per month only, never individual salaries.

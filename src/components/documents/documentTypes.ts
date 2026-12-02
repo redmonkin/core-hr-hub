@@ -29,6 +29,9 @@ const LEGACY_TAX_TYPES = [
 /** Every value the tax documents viewer should pick up. */
 export const TAX_DOCUMENT_TYPE_VALUES = [...TAX_DOCUMENT_TYPES, ...LEGACY_TAX_TYPES].map((t) => t.value);
 
+/** Tax types filed by financial year (the database's is_tax_document_type). */
+export const isTaxDocumentType = (type: string) => TAX_DOCUMENT_TYPES.some((t) => t.value === type);
+
 /** Types HR can choose when uploading. */
 export const UPLOADABLE_DOCUMENT_TYPES = [...GENERAL_DOCUMENT_TYPES, ...TAX_DOCUMENT_TYPES];
 

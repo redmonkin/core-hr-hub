@@ -13,6 +13,28 @@ import {
   TAX_DOCUMENT_TYPE_VALUES,
   documentTypeLabel,
 } from "@/components/documents/documentTypes";
+import { financialYearLabel } from "@/lib/financialYear";
+
+interface TaxDocumentRow {
+  id: string;
+  document_name: string;
+  document_type: string;
+  file_url: string;
+  uploaded_at: string;
+  financial_year: string | null;
+  superseded_at: string | null;
+}
+
+/** Newest financial year first; documents without a year (older uploads) last. */
+function groupByYear<T extends TaxDocumentRow>(docs: T[]) {
+  const years = [...new Set(docs.map((d) => d.financial_year))].sort((a, b) =>
+    a === null ? 1 : b === null ? -1 : b.localeCompare(a),
+  );
+  return years.map((year) => {
+    const inYear = docs.filter((d) => d.financial_year === year);
+    return { year, current: inYear.filter((d) => !d.superseded_at), earlier: inYear.filter((d) => d.superseded_at) };
+  });
+}
 
 interface TaxDocumentsViewerProps {
   employeeId: string;
@@ -39,7 +61,7 @@ export function TaxDocumentsViewer({ employeeId }: TaxDocumentsViewerProps) {
         .order("uploaded_at", { ascending: false });
 
       if (error) throw error;
-      return data;
+      return data as TaxDocumentRow[];
     },
     enabled: !!employeeId,
   });
@@ -69,6 +91,44 @@ export function TaxDocumentsViewer({ employeeId }: TaxDocumentsViewerProps) {
     }
   };
 
+  const renderDoc = (doc: NonNullable<typeof documents>[number]) => (
+    <li key={doc.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:gap-3">
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <FileText className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <div className="min-w-0">
+          <p className="break-words font-medium [overflow-wrap:anywhere]">{doc.document_name}</p>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <Badge variant="outline" className="font-normal">{documentTypeLabel(doc.document_type)}</Badge>
+            <span>{format(new Date(doc.uploaded_at), "MMM d, yyyy")}</span>
+            {doc.superseded_at && <span className="italic">Replaced</span>}
+          </div>
+        </div>
+      </div>
+      <div className="flex shrink-0 gap-2 pl-7 sm:pl-0">
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-9"
+          onClick={() => setViewingDocument(doc)}
+          aria-label={`View ${doc.document_name}`}
+        >
+          <Eye className="mr-1 h-4 w-4" aria-hidden="true" />
+          View
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-9"
+          onClick={() => handleDownload(doc.file_url, doc.document_name)}
+          aria-label={`Download ${doc.document_name}`}
+        >
+          <Download className="mr-1 h-4 w-4" aria-hidden="true" />
+          Download
+        </Button>
+      </div>
+    </li>
+  );
+
   return (
     <Card>
       <CardHeader>
@@ -86,44 +146,24 @@ export function TaxDocumentsViewer({ employeeId }: TaxDocumentsViewerProps) {
             ))}
           </div>
         ) : documents && documents.length > 0 ? (
-          <ul className="divide-y rounded-lg border">
-            {documents.map((doc) => (
-              <li key={doc.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:gap-3">
-                <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <FileText className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <div className="min-w-0">
-                    <p className="break-words font-medium [overflow-wrap:anywhere]">{doc.document_name}</p>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <Badge variant="outline" className="font-normal">{documentTypeLabel(doc.document_type)}</Badge>
-                      <span>{format(new Date(doc.uploaded_at), "MMM d, yyyy")}</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex shrink-0 gap-2 pl-7 sm:pl-0">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-9"
-                    onClick={() => setViewingDocument(doc)}
-                    aria-label={`View ${doc.document_name}`}
-                  >
-                    <Eye className="mr-1 h-4 w-4" aria-hidden="true" />
-                    View
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-9"
-                    onClick={() => handleDownload(doc.file_url, doc.document_name)}
-                    aria-label={`Download ${doc.document_name}`}
-                  >
-                    <Download className="mr-1 h-4 w-4" aria-hidden="true" />
-                    Download
-                  </Button>
-                </div>
-              </li>
+          <div className="space-y-5">
+            {groupByYear(documents).map(({ year, current, earlier }) => (
+              <section key={year ?? "none"} aria-label={year ? financialYearLabel(year) : "Other tax documents"}>
+                <h4 className="mb-2 text-sm font-medium text-foreground">
+                  {year ? financialYearLabel(year) : "Other"}
+                </h4>
+                <ul className="divide-y rounded-lg border">{current.map(renderDoc)}</ul>
+                {earlier.length > 0 && (
+                  <details className="mt-2 rounded-lg border bg-muted/30">
+                    <summary className="cursor-pointer px-3 py-2 text-xs text-muted-foreground">
+                      Earlier versions ({earlier.length})
+                    </summary>
+                    <ul className="divide-y border-t">{earlier.map(renderDoc)}</ul>
+                  </details>
+                )}
+              </section>
             ))}
-          </ul>
+          </div>
         ) : (
           <div className="flex flex-col items-center justify-center py-10 text-center">
             <Files className="mb-4 h-12 w-12 text-muted-foreground" aria-hidden="true" />
