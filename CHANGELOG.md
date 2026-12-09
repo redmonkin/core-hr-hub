@@ -6,6 +6,10 @@ When you update a self-hosted copy, read the **Upgrade notes** of every version 
 
 ## [Unreleased]
 
+### Fixed
+
+- **Weekly calendar email reached only some people**: it sent one request per person all at once, and the email service refused most of them for going too fast (on 7 December only 10 of 38 were sent). It now sends through the email service's batch endpoint (up to 100 emails per request), waits and retries when told to slow down, and logs anyone it couldn't email, with the reason. Redeploy `event-notification`.
+
 ### Tax documents (Form 16) from Payroll
 
 - **Payroll → Tax documents**: people who manage payroll can now upload Form 16 and other tax documents (12BB, 26AS, investment proofs, tax statements), even without access to employee records. Pick the financial year (April to March, defaulting to the one that just ended) and the document type, and see who has one and who doesn't, including people who have left.

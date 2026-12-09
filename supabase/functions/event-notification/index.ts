@@ -41,6 +41,78 @@ interface Employee {
   user_id: string | null;
 }
 
+const RESEND_BATCH_SIZE = 100;
+const MAX_ATTEMPTS = 4;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+interface SendResult {
+  email: string;
+  success: boolean;
+  error?: string;
+}
+
+// Sends through Resend's batch endpoint, one request at a time. Retries a
+// request that was refused for going too fast (429) or failed on Resend's side
+// (5xx); "permissive" validation sends the valid emails of a batch and reports
+// the invalid ones instead of refusing the whole batch.
+async function sendBatches(outgoing: { email: string; message: Record<string, unknown> }[]): Promise<SendResult[]> {
+  const results: SendResult[] = [];
+  // Same key on every retry of a batch, so a retry after an error Resend had
+  // already acted on doesn't send that batch twice
+  const runId = crypto.randomUUID();
+  for (let i = 0; i < outgoing.length; i += RESEND_BATCH_SIZE) {
+    const chunk = outgoing.slice(i, i + RESEND_BATCH_SIZE);
+    let attempt = 0;
+    for (;;) {
+      attempt++;
+      let res: Response;
+      try {
+        res = await fetch("https://api.resend.com/emails/batch", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${RESEND_API_KEY}`,
+            "x-batch-validation": "permissive",
+            "Idempotency-Key": `weekly-calendar-${runId}-${i}`,
+          },
+          body: JSON.stringify(chunk.map((c) => c.message)),
+        });
+      } catch (err) {
+        if (attempt < MAX_ATTEMPTS) {
+          await sleep(1000 * attempt);
+          continue;
+        }
+        const error = err instanceof Error ? err.message : String(err);
+        results.push(...chunk.map((c) => ({ email: c.email, success: false, error })));
+        break;
+      }
+      if ((res.status === 429 || res.status >= 500) && attempt < MAX_ATTEMPTS) {
+        const retryAfter = Number(res.headers.get("retry-after"));
+        await res.body?.cancel();
+        await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1000 * attempt);
+        continue;
+      }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const error = `Resend ${res.status}: ${json?.message ?? JSON.stringify(json)}`;
+        results.push(...chunk.map((c) => ({ email: c.email, success: false, error })));
+        break;
+      }
+      const failed = new Map<number, string>(
+        ((json?.errors ?? []) as { index: number; message: string }[]).map((e) => [e.index, e.message]),
+      );
+      chunk.forEach((c, index) => {
+        const error = failed.get(index);
+        results.push(error ? { email: c.email, success: false, error } : { email: c.email, success: true });
+      });
+      break;
+    }
+    // Stay well under Resend's per-second limit between batches
+    if (i + RESEND_BATCH_SIZE < outgoing.length) await sleep(600);
+  }
+  return results;
+}
+
 // Called by a cron job (x-cron-secret header) or manually from the company
 // calendar by a user with calendar:manage permission.
 const handler = async (req: Request): Promise<Response> => {
@@ -180,36 +252,30 @@ const handler = async (req: Request): Promise<Response> => {
       })
       .join("");
 
-    // Send email to each employee based on preferences
-    const emailPromises = employees.map(async (employee: Employee) => {
-      try {
-        const userPrefs = employee.user_id ? preferencesMap.get(employee.user_id) : null;
-        const wantsEventNotifications = userPrefs?.event_notifications ?? true;
-        const wantsHolidayNotifications = userPrefs?.holiday_notifications ?? true;
-        if (!wantsEventNotifications && !wantsHolidayNotifications) {
-          return { email: employee.email, success: true, skipped: true };
-        }
-
-        const body =
-          (wantsHolidayNotifications ? section("🎉 Holidays", eventRowsHtml(holidays)) : "") +
-          (wantsEventNotifications ? section("📅 Company events", eventRowsHtml(regularEvents)) : "") +
-          section("🌴 On leave", leaveRowsHtml) +
-          section("🎈 Celebrations", celebrationRowsHtml);
-        if (!body) {
-          return { email: employee.email, success: true, skipped: true };
-        }
-
-        const emailResponse = await fetch("https://api.resend.com/emails", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${RESEND_API_KEY}`,
-          },
-          body: JSON.stringify({
-            from: RESEND_FROM_EMAIL,
-            to: [employee.email],
-            subject: `📅 Next week, ${weekLabel}: holidays, leave and celebrations`,
-            html: `
+    // One message per employee, by their preferences
+    type Outgoing = { email: string; message: Record<string, unknown> };
+    const outgoing: Outgoing[] = [];
+    let skippedCount = 0;
+    for (const employee of employees as Employee[]) {
+      const userPrefs = employee.user_id ? preferencesMap.get(employee.user_id) : null;
+      const wantsEventNotifications = userPrefs?.event_notifications ?? true;
+      const wantsHolidayNotifications = userPrefs?.holiday_notifications ?? true;
+      const body =
+        (wantsHolidayNotifications ? section("🎉 Holidays", eventRowsHtml(holidays)) : "") +
+        (wantsEventNotifications ? section("📅 Company events", eventRowsHtml(regularEvents)) : "") +
+        section("🌴 On leave", leaveRowsHtml) +
+        section("🎈 Celebrations", celebrationRowsHtml);
+      if ((!wantsEventNotifications && !wantsHolidayNotifications) || !body || !employee.email) {
+        skippedCount++;
+        continue;
+      }
+      outgoing.push({
+        email: employee.email,
+        message: {
+          from: RESEND_FROM_EMAIL,
+          to: [employee.email],
+          subject: `📅 Next week, ${weekLabel}: holidays, leave and celebrations`,
+          html: `
               <!DOCTYPE html>
               <html>
               <head>
@@ -235,23 +301,20 @@ const handler = async (req: Request): Promise<Response> => {
               </body>
               </html>
             `,
-          }),
-        });
+        },
+      });
+    }
 
-        const result = await emailResponse.json();
-        console.log(`Email sent to ${employee.email}:`, result);
-        return { email: employee.email, success: emailResponse.ok };
-      } catch (error: unknown) {
-        const errorMessage = error instanceof Error ? error.message : "Unknown error";
-        console.error(`Failed to send email to ${employee.email}:`, error);
-        return { email: employee.email, success: false, error: errorMessage };
-      }
-    });
-
-    const results = await Promise.all(emailPromises);
-    const successCount = results.filter((r) => r.success && !r.skipped).length;
-    const skippedCount = results.filter((r) => r.skipped).length;
-    const failCount = results.filter((r) => !r.success).length;
+    // Resend allows only a few requests a second, so sending one request per
+    // person at once got most of them refused. Send through the batch endpoint
+    // (up to 100 emails a request), one request at a time, and wait and retry
+    // when Resend says we're going too fast.
+    const results = await sendBatches(outgoing);
+    const successCount = results.filter((r) => r.success).length;
+    const failCount = results.length - successCount;
+    for (const r of results.filter((r) => !r.success)) {
+      console.error(`Weekly email not sent to ${r.email}: ${r.error}`);
+    }
 
     console.log(`Notification complete. Success: ${successCount}, Skipped: ${skippedCount}, Failed: ${failCount}`);
 
