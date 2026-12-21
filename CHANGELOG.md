@@ -8,6 +8,7 @@ When you update a self-hosted copy, read the **Upgrade notes** of every version 
 
 ### Fixed
 
+- **Security updates for dependencies**: Vite 6.4.6, Vitest 5.1.2 and zod 4.6.7, plus patched cross-spawn, DOMPurify, semver, terser and typescript-eslint. This clears all 4 critical and both high `npm audit` findings (23 down to 6 moderate, which are build-time only: the PWA service-worker generator and the Tailwind typography plugin).
 - **Weekly calendar email reached only some people**: it sent one request per person all at once, and the email service refused most of them for going too fast (on 7 December only 10 of 38 were sent). It now sends through the email service's batch endpoint (up to 100 emails per request), waits and retries when told to slow down, and logs anyone it couldn't email, with the reason. Redeploy `event-notification`.
 
 ### Tax documents (Form 16) from Payroll
