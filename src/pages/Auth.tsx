@@ -45,9 +45,9 @@ const Auth = () => {
     const result = loginSchema.safeParse({ email: loginEmail, password: loginPassword });
     if (!result.success) {
       const fieldErrors: Record<string, string> = {};
-      result.error.errors.forEach((err) => {
+      result.error.issues.forEach((err) => {
         if (err.path[0]) {
-          fieldErrors[`login_${err.path[0]}`] = err.message;
+          fieldErrors[`login_${String(err.path[0])}`] = err.message;
         }
       });
       setErrors(fieldErrors);

@@ -84,6 +84,29 @@ async function createVapidJwt(audience: string, privateKey: CryptoKey): Promise<
   return `${unsignedToken}.${sigB64}`;
 }
 
+// Browser push services. Users save their own subscription rows, so an
+// endpoint is only ever contacted if it is one of these over HTTPS; anything
+// else (an internal address, an attacker's server) is skipped and removed.
+const PUSH_SERVICE_HOSTS = [
+  "fcm.googleapis.com", // Chrome, Edge, Opera, Samsung Internet
+  "android.googleapis.com",
+  "updates.push.services.mozilla.com", // Firefox
+  "web.push.apple.com", // Safari
+];
+const PUSH_SERVICE_SUFFIXES = [".notify.windows.com", ".push.apple.com", ".push.services.mozilla.com"];
+
+export function isPushServiceEndpoint(endpoint: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:" || url.port !== "" || url.username || url.password) return false;
+  const host = url.hostname.toLowerCase();
+  return PUSH_SERVICE_HOSTS.includes(host) || PUSH_SERVICE_SUFFIXES.some((suffix) => host.endsWith(suffix));
+}
+
 // Send a single push notification
 async function sendPushNotification(
   subscription: { endpoint: string; p256dh: string; auth_key: string },
@@ -171,29 +194,37 @@ serve(async (req) => {
     const payload = { title, body, icon: icon || "/pwa-192x192.png", url: url || "/" };
     let sent = 0;
     let failed = 0;
-    const expiredEndpoints: string[] = [];
+    // Rows to remove, by id: removing by endpoint would also remove other
+    // people's rows that someone copied the same endpoint into.
+    const expiredIds: string[] = [];
 
     for (const sub of subscriptions) {
+      if (!isPushServiceEndpoint(sub.endpoint)) {
+        console.error(`Skipping subscription ${sub.id}: not a browser push service`);
+        failed++;
+        expiredIds.push(sub.id);
+        continue;
+      }
       const success = await sendPushNotification(sub, payload);
       if (success) {
         sent++;
       } else {
         failed++;
-        expiredEndpoints.push(sub.endpoint);
+        expiredIds.push(sub.id);
       }
     }
 
     // Clean up expired/invalid subscriptions
-    if (expiredEndpoints.length > 0) {
+    if (expiredIds.length > 0) {
       const { error: deleteError } = await supabase
         .from("push_subscriptions")
         .delete()
-        .in("endpoint", expiredEndpoints);
+        .in("id", expiredIds);
 
       if (deleteError) {
         console.error("Error cleaning up expired subscriptions:", deleteError);
       } else {
-        console.log(`Cleaned up ${expiredEndpoints.length} expired subscriptions`);
+        console.log(`Cleaned up ${expiredIds.length} expired subscriptions`);
       }
     }
 

@@ -43,7 +43,7 @@ export function ChangeEmailDialog({ currentEmail }: ChangeEmailDialogProps) {
   const handleSendCode = async () => {
     const result = emailSchema.safeParse(newEmail);
     if (!result.success) {
-      toast({ title: "Error", description: result.error.errors[0].message, variant: "destructive" });
+      toast({ title: "Error", description: result.error.issues[0].message, variant: "destructive" });
       return;
     }
 

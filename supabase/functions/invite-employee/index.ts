@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
-import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { z } from "npm:zod@4.6.7";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.87.1";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 import { escapeHtml } from "../_shared/html.ts";
@@ -64,7 +64,7 @@ const isAllowedRedirectUrl = (urlString: string): boolean => {
 const requestSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("invite"),
-    employee_id: z.string().uuid({ message: "Invalid employee" }),
+    employee_id: z.guid({ message: "Invalid employee" }),
     redirect_url: z.string()
       .url({ message: "Invalid redirect URL" })
       .max(500, { message: "Redirect URL must be less than 500 characters" })
@@ -72,7 +72,7 @@ const requestSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("cancel"),
-    employee_id: z.string().uuid({ message: "Invalid employee" }),
+    employee_id: z.guid({ message: "Invalid employee" }),
   }),
 ]);
 
@@ -140,18 +140,25 @@ const sendWelcomeEmail = async (
 };
 
 const findAccount = async (supabaseAdmin: SupabaseClient, email: string) => {
-  // Every auth user has a profile row (auth.admin.listUsers() is paginated).
+  // Every auth user has a profile row, so profiles is the index to search
+  // (auth.admin.listUsers() is paginated). But people can edit their own
+  // profiles.email, so a profile match is only a candidate: the account counts
+  // only if its sign-in email (auth.users, which users can't set directly) is
+  // this email. Otherwise anyone could claim a pending hire's record by
+  // copying the hire's email into their profile.
   const { data, error } = await supabaseAdmin
     .from("profiles")
     .select("id")
     .ilike("email", escapeLike(email))
-    .limit(1);
+    .limit(10);
   if (error) throw error;
-  if (!data || data.length === 0) return null;
-  const { data: userData, error: userError } = await supabaseAdmin.auth.admin.getUserById(data[0].id);
-  if (userError || !userData?.user) return null;
-  const user = userData.user;
-  return { id: user.id, isSetUp: Boolean(user.email_confirmed_at || user.last_sign_in_at) };
+  for (const candidate of data ?? []) {
+    const { data: userData, error: userError } = await supabaseAdmin.auth.admin.getUserById(candidate.id);
+    const user = userData?.user;
+    if (userError || !user?.email || user.email.trim().toLowerCase() !== email) continue;
+    return { id: user.id, isSetUp: Boolean(user.email_confirmed_at || user.last_sign_in_at) };
+  }
+  return null;
 };
 
 const findOpenInvitation = async (supabaseAdmin: SupabaseClient, email: string) => {
@@ -191,7 +198,7 @@ serve(async (req) => {
     if (!parsed.success) {
       return jsonResponse({
         error: "Invalid input",
-        details: parsed.error.errors.map((e) => ({ field: e.path.join("."), message: e.message })),
+        details: parsed.error.issues.map((e) => ({ field: e.path.join("."), message: e.message })),
       }, 400);
     }
     const payload = parsed.data;
