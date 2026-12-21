@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
-import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { z } from "npm:zod@4.6.7";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 import { authenticateCaller, getEmployeeIdForUser, userCan, usersWithModuleAccess } from "../_shared/auth.ts";
 import {
@@ -30,20 +30,20 @@ import {
 const APP_URL = Deno.env.get("APP_URL") ?? "https://peoplo.redmonk.in";
 
 const requestSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("checklist"), exit_id: z.string().uuid() }),
+  z.object({ action: z.literal("checklist"), exit_id: z.guid() }),
   z.object({
     action: z.literal("preview"),
     draft: z.object({
-      employee_id: z.string().uuid(),
+      employee_id: z.guid(),
       reason: z.enum(["resignation", "termination", "end_of_contract", "retirement", "other"]),
       last_working_day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       email_note: z.string().max(2000).nullable().optional(),
-      notify_employee_ids: z.array(z.string().uuid()).max(100),
+      notify_employee_ids: z.array(z.guid()).max(100),
       notify_emails: z.array(z.string().email().max(254)).max(20),
     }),
   }),
-  z.object({ action: z.literal("resignation"), exit_id: z.string().uuid() }),
-  z.object({ action: z.literal("decision"), exit_id: z.string().uuid() }),
+  z.object({ action: z.literal("resignation"), exit_id: z.guid() }),
+  z.object({ action: z.literal("decision"), exit_id: z.guid() }),
 ]);
 
 serve(async (req) => {
@@ -66,7 +66,7 @@ serve(async (req) => {
     if (!parsed.success) {
       return jsonResponse({
         error: "Invalid input",
-        details: parsed.error.errors.map((e) => ({ field: e.path.join("."), message: e.message })),
+        details: parsed.error.issues.map((e) => ({ field: e.path.join("."), message: e.message })),
       }, 400);
     }
     const payload = parsed.data;

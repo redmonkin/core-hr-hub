@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
-import { z } from "https://deno.land/x/zod@v3.22.4/mod.ts";
+import { z } from "npm:zod@4.6.7";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.87.1";
 import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 import { authenticateCaller, createServiceClient, userCan } from "../_shared/auth.ts";
@@ -129,7 +129,7 @@ async function emailRevision(supabase: SupabaseClient, revisionId: string): Prom
   return "sent";
 }
 
-const requestSchema = z.object({ action: z.literal("email"), revision_id: z.string().uuid() });
+const requestSchema = z.object({ action: z.literal("email"), revision_id: z.guid() });
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {

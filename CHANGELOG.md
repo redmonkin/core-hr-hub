@@ -8,6 +8,9 @@ When you update a self-hosted copy, read the **Upgrade notes** of every version 
 
 ### Fixed
 
+- **Invitations can't be claimed by editing a profile email**: when HR invites someone, the invite function used to find an existing account by the email on its profile, which the account holder can edit. Someone could copy a pending hire's email into their own profile and have the hire's record linked to their account. It now matches only on the account's sign-in email. Redeploy `invite-employee`.
+- **Push notifications go only to browser push services**: subscriptions are saved by users themselves, so `send-push-notification` could be made to send a request to any address. It now contacts only HTTPS endpoints of known push services (Google, Mozilla, Apple, Microsoft), and it removes failed subscriptions by their own id instead of by endpoint, which could also remove other people's. Redeploy `send-push-notification`.
+- **Edge functions use zod 4.6.7** (`invite-employee`, `offboarding-email`, `salary-revisions`), for the same memory-exhaustion fix as the app. Redeploy those three.
 - **Security updates for dependencies**: Vite 6.4.6, Vitest 5.1.2 and zod 4.6.7, plus patched cross-spawn, DOMPurify, semver, terser and typescript-eslint. This clears all 4 critical and both high `npm audit` findings (23 down to 6 moderate, which are build-time only: the PWA service-worker generator and the Tailwind typography plugin).
 - **Weekly calendar email reached only some people**: it sent one request per person all at once, and the email service refused most of them for going too fast (on 7 December only 10 of 38 were sent). It now sends through the email service's batch endpoint (up to 100 emails per request), waits and retries when told to slow down, and logs anyone it couldn't email, with the reason. Redeploy `event-notification`.
 
